@@ -89,6 +89,24 @@ assert.equal(roundLabelProblems([topArc, bottomArc], round, { bitmap: true }).le
 assert.equal(bitmapTextOverlaps([topArc, text('high', { content: 'Hi', x: 100, y: 16, width: 54, height: 20 })], round).length, 1);
 // A circle bigger than the label's is past its edge.
 assert.equal(roundLabelProblems([text('big', { curve: 'top', x: 0, y: 0, width: 254, height: 254 })], round, { bitmap: true }).length, 1);
+// How far curved text wraps: kept within 90 to 330 degrees, dropped when it isn't a number.
+const wrapSaved = { elements: [{ ...curvedSaved.elements[0], curve: 'top', arcSpan: 400 }, { ...curvedSaved.elements[0], id: 'c2', curve: 'top', arcSpan: 'far' }, { ...curvedSaved.elements[0], id: 'c3', curve: 'top', arcSpan: 240 }] };
+validate(wrapSaved, 'template');
+assert.equal(wrapSaved.elements[0].arcSpan, 330);
+assert.equal('arcSpan' in wrapSaved.elements[1], false);
+assert.equal(wrapSaved.elements[2].arcSpan, 240);
+// A long name wrapped two-thirds of the way round misses a short bottom arc;
+// wrapped most of the way round it runs into it.
+const longName = 'Teyo - Strawberry Poison - 2g Rosin Jar';
+const wrapTop = (arcSpan) => text('name', { curve: 'top', content: longName, fontSize: 12, charWidth: 0.8, minFontSize: 7, arcSpan });
+const thc = text('thc', { curve: 'bottom', content: 'THC: 71.2%', fontSize: 12, charWidth: 0.8 });
+assert.equal(bitmapTextOverlaps([wrapTop(undefined), thc], round).length, 0);
+assert.equal(bitmapTextOverlaps([wrapTop(240), thc], round).length, 0);
+assert.equal(bitmapTextOverlaps([wrapTop(300), thc], round).length, 1);
+// Text down the side of the circle is under a long top arc, not under a half one.
+const lotSide = text('side', { content: 'LOT', x: 16, y: 140, width: 30, height: 20 });
+assert.equal(bitmapTextOverlaps([wrapTop(undefined), lotSide], round).length, 0);
+assert.equal(bitmapTextOverlaps([wrapTop(300), lotSide], round).length, 1);
 
 (async () => {
   const design = (elements) => ({ id: 't', name: 'Round', formatId: round.id, thermalRenderMode: 'bitmap-v1', elements, createdAt: now, updatedAt: now });
@@ -110,6 +128,15 @@ assert.equal(roundLabelProblems([text('big', { curve: 'top', x: 0, y: 0, width: 
   await assert.rejects(renderThermalBitmap(design([long]), round, {}), /too long for its circle/);
   const draft = await renderThermalBitmap(design([long]), round, {}, true);
   assert.equal(draft.warnings.length, 1);
+  // A longer wrap lets the name run past the middle line at a bigger size; half
+  // the circle (missing or 180) is drawn exactly as before.
+  const half = await renderThermalBitmap(design([wrapTop(undefined)]), round, {});
+  assert.equal((await renderThermalBitmap(design([wrapTop(180)]), round, {})).pixelDigest, half.pixelDigest);
+  assert.ok(inkOf(half).every(([, y]) => y < 127), 'half wrap stays in the top half');
+  const twoThirds = inkOf(await renderThermalBitmap(design([wrapTop(240)]), round, {}));
+  assert.ok(twoThirds.some(([, y]) => y > 140), 'two-thirds wrap runs past the middle line');
+  const angles = twoThirds.map(([x, y]) => Math.abs(Math.atan2(x + 0.5 - 127, -(y + 0.5 - 127))) * 180 / Math.PI);
+  assert.ok(Math.max(...angles) <= 124, `two-thirds wrap stays within its arc (${Math.max(...angles)})`);
   // Straight text is drawn as before: the curve setting 'none' changes nothing.
   const straight = await renderThermalBitmap(design([centre]), round, {});
   const none = await renderThermalBitmap(design([{ ...centre, curve: 'none' }]), round, {});

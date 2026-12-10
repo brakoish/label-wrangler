@@ -149,9 +149,22 @@ export interface TextElement extends TemplateElementBase {
    *  text around the circle that fits inside the box, along its top edge or
    *  its bottom edge. Missing or 'none' = straight. */
   curve?: TextCurve;
+  /** How far curved text may run round its circle, in degrees, centred on
+   *  12 o'clock (top) or 6 o'clock (bottom). Missing = 180, half the circle.
+   *  Longer text shrinks (Auto-fit) to fit within it. */
+  arcSpan?: number;
 }
 
 export type TextCurve = 'none' | 'top' | 'bottom';
+
+/** The wrap choices the designer offers for curved text, in degrees. */
+export const CURVE_SPANS = [180, 240, 300] as const;
+export const CURVE_SPAN_DEFAULT = 180;
+/** How far this curved text may wrap, in degrees: a saved value is kept within 90 to 330. */
+export function curveSpanDegrees(el: { arcSpan?: number }): number {
+  const v = el.arcSpan;
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(330, Math.max(90, v)) : CURVE_SPAN_DEFAULT;
+}
 
 // QR Code element
 export interface QRElement extends TemplateElementBase {

@@ -4,7 +4,7 @@ import JsBarcode from 'jsbarcode';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
-import type { LabelFormat, LabelTemplate, TemplateElement, TextElement } from '../types';
+import { curveSpanDegrees, type LabelFormat, type LabelTemplate, type TemplateElement, type TextElement } from '../types';
 import { thermalRenderGeometry } from './geometry';
 import { BITMAP_VERSION, bitmapZpl, packMonochrome, rasterSize, resolveThermalContent, unpackMonochrome, type FeedValues } from './bitmap';
 
@@ -129,8 +129,10 @@ async function textArtwork(e: TextElement, content: string, dpi: number, editing
 // the circle that fits inside the element's box, hugging its edge, at the top
 // (reading clockwise) or the bottom (reading left to right, upright). Used on
 // round labels. Straight text never comes here, so its pixels are unchanged.
-const CURVE_MAX_SPAN = Math.PI; // half the circle, for each of top and bottom
+// It may run as far round as the element's arcSpan (half the circle unless
+// set), centred on 12 o'clock or 6 o'clock.
 async function curvedTextArtwork(e: TextElement, content: string, dpi: number, editing = false): Promise<Artwork> {
+  const maxSpan = curveSpanDegrees(e) * Math.PI / 180;
   const width = Math.round(e.width), height = Math.round(e.height);
   const line = content.replace(/\s*\n\s*/g, ' ');
   const fontSize = finite(e.fontSize, .5, 200, 'font size');
@@ -144,7 +146,7 @@ async function curvedTextArtwork(e: TextElement, content: string, dpi: number, e
     straight = await textArtwork({ ...e, autoFit: false, fontSize: size, width: 12000, height: 12000, textAlign: 'left' }, line, dpi);
     mid = outer - straight.height / 2;
     span = mid > 0 ? straight.width / mid : Infinity;
-    const fits = straight.height < outer && span <= CURVE_MAX_SPAN;
+    const fits = straight.height < outer && span <= maxSpan;
     if (fits) break;
     if (size <= min) {
       if (editing && mid > 0) break;
@@ -152,7 +154,7 @@ async function curvedTextArtwork(e: TextElement, content: string, dpi: number, e
     }
     size = Math.max(min, Math.round((size - .25) * 100) / 100);
   }
-  const overflow = !(straight.height < outer && span <= CURVE_MAX_SPAN);
+  const overflow = !(straight.height < outer && span <= maxSpan);
   const { data: src, info } = await sharp(straight.png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const sw = info.width, sh = info.height;
   const alpha = (u: number, v: number) => {
@@ -166,8 +168,8 @@ async function curvedTextArtwork(e: TextElement, content: string, dpi: number, e
   const [r, g, b] = [1, 3, 5].map(i => parseInt(full.slice(i, i + 2), 16));
   const out = Buffer.alloc(width * height * 4);
   const cx = width / 2, cy = height / 2, top = e.curve !== 'bottom';
-  // Too long (a draft while editing): show the part that fits the half circle.
-  const shown = Math.min(span, CURVE_MAX_SPAN), start = -shown / 2, end = shown * mid;
+  // Too long (a draft while editing): show the part that fits its arc.
+  const shown = Math.min(span, maxSpan), start = -shown / 2, end = shown * mid;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const dx = x + .5 - cx, dy = y + .5 - cy, radius = Math.hypot(dx, dy);
     // Angle along the text from its middle: clockwise from 12 o'clock on top,

@@ -3,7 +3,7 @@
 import { useEffect, useId, useState } from 'react';
 import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
-import { BarcodeElement, LabelFormat, QRElement, TemplateElement, TextElement } from '@/lib/types';
+import { BarcodeElement, LabelFormat, QRElement, TemplateElement, TextElement, curveSpanDegrees } from '@/lib/types';
 import { getBitmapProof } from '@/lib/thermal/client';
 import { generateZPL } from '@/lib/zplGenerator';
 import { renderZplToDataUrl, thermalRenderGeometry } from '@/lib/zplRenderClient';
@@ -89,7 +89,9 @@ function MiniElements({ elements, vbW, format, testData }: { elements: TemplateE
               const size = te.fontSize * (dpi / 72), outer = Math.min(el.width, el.height) / 2;
               const cx = el.x + el.width / 2, cy = el.y + el.height / 2;
               const top = te.curve === 'top', r = Math.max(1, top ? outer - size * 0.8 : outer - size * 0.2);
-              const d = `M${cx - r} ${cy}A${r} ${r} 0 0 ${top ? 1 : 0} ${cx + r} ${cy}`;
+              // Its arc runs as far round as it may wrap, centred on 12 or 6 o'clock.
+              const half = curveSpanDegrees(te) * Math.PI / 360, sx = r * Math.sin(half), sy = r * Math.cos(half) * (top ? -1 : 1);
+              const d = `M${cx - sx} ${cy + sy}A${r} ${r} 0 ${half > Math.PI / 2 ? 1 : 0} ${top ? 1 : 0} ${cx + sx} ${cy + sy}`;
               return (
                 <g key={el.id}>
                   <path id={`${curveId}-${el.id}`} d={d} fill="none" />

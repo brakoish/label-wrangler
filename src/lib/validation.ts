@@ -75,6 +75,13 @@ function elements(value: unknown, designPictures = false) {
     // is stored as written.
     for (const [k, { allowed, fallback }] of Object.entries(COERCED)) if (e[k] !== undefined && e[k] !== null && !allowed.includes(String(e[k]))) e[k] = fallback;
     if (e.fontWeight !== undefined && e.fontWeight !== null && !cssFontWeight(e.fontWeight)) e.fontWeight = 'normal';
+    // How far curved text wraps: only the bitmap renderer reads it, as degrees
+    // kept within 90 to 330 (curveSpanDegrees). Stored as it will print; a value
+    // that isn't a number prints as half the circle, so it is dropped.
+    if (e.arcSpan !== undefined) {
+      if (typeof e.arcSpan === 'number' && Number.isFinite(e.arcSpan)) e.arcSpan = Math.min(330, Math.max(90, e.arcSpan));
+      else delete e.arcSpan;
+    }
     if (e.errorCorrection === '') e.errorCorrection = 'M';
     else if (e.errorCorrection !== undefined && e.errorCorrection !== null && ZPL_SEPARATORS.test(String(e.errorCorrection))) invalid('errorCorrection');
     for (const [k,v] of Object.entries(e)) {

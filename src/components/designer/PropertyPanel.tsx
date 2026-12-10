@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { Maximize2, Type, QrCode, Barcode, Square, Image, AlertCircle } from 'lucide-react';
-import { BarcodeFormat, LabelFormat, TemplateElement, TextElement, TextCurve, QRElement, BarcodeElement, LineElement, RectangleElement, ImageElement } from '@/lib/types';
+import { BarcodeFormat, LabelFormat, TemplateElement, TextElement, TextCurve, CURVE_SPANS, curveSpanDegrees, QRElement, BarcodeElement, LineElement, RectangleElement, ImageElement } from '@/lib/types';
 import { SegmentedIndicator } from '@/components/ui/Segmented';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { MANIFEST_FIELD_OPTIONS } from '@/lib/manifestFields';
@@ -331,6 +331,7 @@ function TextStyleControls({ first, onUpdate, format, bitmap, single = false }: 
   // Curved text is drawn by the exact-picture renderer only.
   const curve: TextCurve = bitmap && (first.curve === 'top' || first.curve === 'bottom') ? first.curve : 'none';
   const curved = curve !== 'none';
+  const wrap = curveSpanDegrees(first);
   const setCurve = (next: TextCurve) => {
     if (next === curve) return;
     // First time curved: give the text a round box (on a round label, the label's own circle).
@@ -355,6 +356,17 @@ function TextStyleControls({ first, onUpdate, format, bitmap, single = false }: 
             ))}
           </div>
           {curved && <p className="pt-1 text-sm text-zinc-400">Follows the circle inside its box{curve === 'top' ? ', along the top' : ', along the bottom'}. One line only.</p>}
+        </Row>
+      )}
+      {curved && (
+        <Row label="Wrap" id="text-wrap-label" stacked>
+          <div className="segmented segmented-xs" role="group" aria-labelledby="text-wrap-label">
+            <SegmentedIndicator index={Math.max(0, CURVE_SPANS.indexOf(wrap as typeof CURVE_SPANS[number]))} count={CURVE_SPANS.length} />
+            {([[180, 'Half'], [240, 'Two-thirds'], [300, 'Most']] as const).map(([value, text]) => (
+              <button key={value} onClick={() => onUpdate({ arcSpan: value === 180 ? undefined : value } as Partial<TemplateElement>)} aria-pressed={wrap === value}>{text}</button>
+            ))}
+          </div>
+          <p className="pt-1 text-sm text-zinc-400">How far round the circle the text may run before it shrinks to fit.</p>
         </Row>
       )}
       {!bitmap && isThermal && isRoundFormat(format) && <p className="text-sm text-zinc-400">Curved text needs an exact-picture design.</p>}

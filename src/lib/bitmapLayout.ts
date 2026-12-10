@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import type { LabelFormat, TemplateElement } from './types';
+import { curveSpanDegrees, type LabelFormat, type TemplateElement } from './types';
 import type { Box, LayoutProblem } from './designerLayout';
 import { edgesCrossed, itemName } from './designerLayout';
 import { barcodeFit, barcodeFitFix, barcodeFitProblem } from './barcodeFit';
@@ -64,29 +64,72 @@ export function bitmapFootprint(el: TemplateElement, values?: Values): Box | nul
   return { x, y, width: w, height: h };
 }
 
+/** Letter widths of Liberation Sans Bold (the widest of the fonts), in ems; anything not listed counts as wide. */
+const EM_WIDTHS: Record<string, number> = (() => {
+  const w: Record<string, number> = {};
+  const set = (chars: string, em: number) => { for (const c of chars) w[c] = em; };
+  set(" .,/'|", 0.278); set('!():;-"', 0.333); set('0123456789$#?', 0.556); set('ijl', 0.278); set('ft', 0.333); set('r', 0.389); set('z', 0.5);
+  set('acekvsxy', 0.556); set('bdghnopqu', 0.611); set('w', 0.778); set('m', 0.889); set('I', 0.278); set('J', 0.556);
+  set('FLTZ', 0.611); set('EPSVXY', 0.667); set('ABCDHKNRU', 0.722); set('GOQ', 0.778); set('M', 0.833); set('W', 0.944); set('%&@', 0.889);
+  return w;
+})();
+function textWidthEms(text: string): number {
+  let ems = 0;
+  for (const c of text) ems += EM_WIDTHS[c] ?? 0.78;
+  return ems;
+}
+
 /**
- * Curved text only inks a band just inside the circle in its box, along its
- * top or bottom half, so it doesn't cover what sits in the middle. The band is
- * a little generous (the whole half, a line and a bit deep).
+ * Curved text only inks a band just inside the circle in its box, along the
+ * top or bottom of it, so it doesn't cover what sits in the middle. The band
+ * is a little generous (a line and a bit deep). For what sits inside the
+ * circle, half the circle (the default wrap) is taken whole; a longer wrap
+ * (arcSpan) is taken as far round as the text would reach at its full size,
+ * a half circle at least. `reach` is that guess without the half-circle
+ * floor, for whether a top arc and a bottom arc run into each other.
  */
-type CurveBand = { cx: number; cy: number; outer: number; inner: number; top: boolean };
-function curveBand(el: TemplateElement, box: Box, dpi: number): CurveBand | null {
+type CurveBand = { cx: number; cy: number; outer: number; inner: number; top: boolean; span: number; reach: number };
+function curveBand(el: TemplateElement, box: Box, dpi: number, values?: Values): CurveBand | null {
   if (el.type !== 'text' || (el.curve !== 'top' && el.curve !== 'bottom')) return null;
   const outer = Math.min(box.width, box.height) / 2;
-  const depth = el.fontSize * (dpi / 72) * 1.3;
-  return { cx: box.x + box.width / 2, cy: box.y + box.height / 2, outer, inner: Math.max(0, outer - depth), top: el.curve === 'top' };
+  const size = el.fontSize * (dpi / 72), depth = size * 1.3;
+  const max = curveSpanDegrees(el) * Math.PI / 180;
+  // A guess at the text's length at its full size along its middle line (a little over, measured against the renderer).
+  const length = textWidthEms(resolvedValue(el, values).replace(/\s*\n\s*/g, ' ')) * size * (el.charWidth ?? 1);
+  const reach = Math.min(max, length / Math.max(1, outer - size / 2) + 0.04);
+  const span = max > Math.PI ? Math.max(Math.PI, reach) : Math.PI;
+  return { cx: box.x + box.width / 2, cy: box.y + box.height / 2, outer, inner: Math.max(0, outer - depth), top: el.curve === 'top', span, reach };
+}
+/** Where a point is round the band's circle from its middle (12 o'clock top, 6 o'clock bottom), in radians either way. */
+function bandAngle(x: number, y: number, band: CurveBand): number {
+  const dx = x - band.cx, dy = y - band.cy;
+  return Math.abs(band.top ? Math.atan2(dx, -dy) : Math.atan2(dx, dy));
 }
 function boxTouchesBand(box: Box, band: CurveBand, slack = 2): boolean {
-  if (band.top ? box.y + slack >= band.cy : box.y + box.height - slack <= band.cy) return false;
   const nx = Math.min(Math.max(band.cx, box.x), box.x + box.width), ny = Math.min(Math.max(band.cy, box.y), box.y + box.height);
   const near = Math.hypot(nx - band.cx, ny - band.cy);
   const far = Math.max(...[[box.x, box.y], [box.x + box.width, box.y], [box.x, box.y + box.height], [box.x + box.width, box.y + box.height]].map(([x, y]) => Math.hypot(x - band.cx, y - band.cy)));
-  return near + slack < band.outer && far - slack > band.inner;
+  if (!(near + slack < band.outer && far - slack > band.inner)) return false;
+  // Half the circle: the box only has to reach past the middle line.
+  if (band.span <= Math.PI) return band.top ? box.y + slack < band.cy : box.y + box.height - slack > band.cy;
+  // Longer: look for a dot of the box (less the slack) inside the band's reach.
+  const x0 = box.x + slack, x1 = box.x + box.width - slack, y0 = box.y + slack, y1 = box.y + box.height - slack;
+  if (x1 <= x0 || y1 <= y0) return false;
+  const step = Math.max(1, Math.ceil(Math.max(x1 - x0, y1 - y0) / 160));
+  for (let y = y0; y <= y1; y += step) for (let x = x0; x <= x1; x += step) {
+    const r = Math.hypot(x - band.cx, y - band.cy);
+    if (r < band.outer && r > band.inner && bandAngle(x, y, band) <= band.span / 2) return true;
+  }
+  return false;
 }
 /** Whether two placed items' ink can meet, knowing curved text leaves its middle empty. */
-function inkMeets(a: { el: TemplateElement; box: Box }, b: { el: TemplateElement; box: Box }, dpi: number, plain: (a: Box, b: Box) => boolean): boolean {
-  const ba = curveBand(a.el, a.box, dpi), bb = curveBand(b.el, b.box, dpi);
-  if (ba && bb) return ba.top === bb.top && Math.hypot(ba.cx - bb.cx, ba.cy - bb.cy) < ba.outer - ba.inner && ba.inner < bb.outer && bb.inner < ba.outer;
+function inkMeets(a: { el: TemplateElement; box: Box }, b: { el: TemplateElement; box: Box }, dpi: number, plain: (a: Box, b: Box) => boolean, values?: Values): boolean {
+  const ba = curveBand(a.el, a.box, dpi, values), bb = curveBand(b.el, b.box, dpi, values);
+  if (ba && bb) {
+    const rings = Math.hypot(ba.cx - bb.cx, ba.cy - bb.cy) < ba.outer - ba.inner && ba.inner < bb.outer && bb.inner < ba.outer;
+    // A top arc and a bottom arc meet only when together they reach more than the whole way round.
+    return rings && (ba.top === bb.top || (ba.reach + bb.reach) / 2 > Math.PI);
+  }
   if (ba) return boxTouchesBand(b.box, ba);
   if (bb) return boxTouchesBand(a.box, bb);
   return plain(a.box, b.box);
@@ -131,7 +174,7 @@ export function bitmapLayoutProblems(elements: ReadonlyArray<TemplateElement>, f
   const problems: LayoutProblem[] = [];
   for (const { el, box } of placed) {
     if (!CODES.has(el.type)) continue;
-    const over = placed.filter((other) => other.el.id !== el.id && inkMeets({ el, box }, other, dpi, boxesOverlap)).map((other) => other.el);
+    const over = placed.filter((other) => other.el.id !== el.id && inkMeets({ el, box }, other, dpi, boxesOverlap, values)).map((other) => other.el);
     const overText = over.length ? `${over.some((o) => o.zIndex > el.zIndex) ? 'is under' : 'prints over'} ${listNames(over.map(itemName))}` : '';
     const lost = over.filter((o) => CODES.has(o.type));
     const lostText = lost.length ? `, so ${lost.length === 1 && over.length === 1 ? 'that' : listNames(lost.map(itemName))} won’t scan either` : '';
@@ -187,8 +230,8 @@ export function bitmapTextOverlaps(elements: ReadonlyArray<TemplateElement>, for
   for (let i = 0; i < texts.length; i++) {
     for (let j = i + 1; j < texts.length; j++) {
       const a = texts[i], b = texts[j];
-      if (curveBand(a.el, a.box, dpi) || curveBand(b.el, b.box, dpi)) {
-        if (!inkMeets(a, b, dpi, () => true)) continue;
+      if (curveBand(a.el, a.box, dpi, values) || curveBand(b.el, b.box, dpi, values)) {
+        if (!inkMeets(a, b, dpi, () => true, values)) continue;
         const [top, under] = a.el.zIndex >= b.el.zIndex ? [a.el, b.el] : [b.el, a.el];
         const entry = over.get(top.id) ?? { el: top, under: [] };
         entry.under.push(under);
