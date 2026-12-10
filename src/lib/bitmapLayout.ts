@@ -64,6 +64,34 @@ export function bitmapFootprint(el: TemplateElement, values?: Values): Box | nul
   return { x, y, width: w, height: h };
 }
 
+/**
+ * Curved text only inks a band just inside the circle in its box, along its
+ * top or bottom half, so it doesn't cover what sits in the middle. The band is
+ * a little generous (the whole half, a line and a bit deep).
+ */
+type CurveBand = { cx: number; cy: number; outer: number; inner: number; top: boolean };
+function curveBand(el: TemplateElement, box: Box, dpi: number): CurveBand | null {
+  if (el.type !== 'text' || (el.curve !== 'top' && el.curve !== 'bottom')) return null;
+  const outer = Math.min(box.width, box.height) / 2;
+  const depth = el.fontSize * (dpi / 72) * 1.3;
+  return { cx: box.x + box.width / 2, cy: box.y + box.height / 2, outer, inner: Math.max(0, outer - depth), top: el.curve === 'top' };
+}
+function boxTouchesBand(box: Box, band: CurveBand, slack = 2): boolean {
+  if (band.top ? box.y + slack >= band.cy : box.y + box.height - slack <= band.cy) return false;
+  const nx = Math.min(Math.max(band.cx, box.x), box.x + box.width), ny = Math.min(Math.max(band.cy, box.y), box.y + box.height);
+  const near = Math.hypot(nx - band.cx, ny - band.cy);
+  const far = Math.max(...[[box.x, box.y], [box.x + box.width, box.y], [box.x, box.y + box.height], [box.x + box.width, box.y + box.height]].map(([x, y]) => Math.hypot(x - band.cx, y - band.cy)));
+  return near + slack < band.outer && far - slack > band.inner;
+}
+/** Whether two placed items' ink can meet, knowing curved text leaves its middle empty. */
+function inkMeets(a: { el: TemplateElement; box: Box }, b: { el: TemplateElement; box: Box }, dpi: number, plain: (a: Box, b: Box) => boolean): boolean {
+  const ba = curveBand(a.el, a.box, dpi), bb = curveBand(b.el, b.box, dpi);
+  if (ba && bb) return ba.top === bb.top && Math.hypot(ba.cx - bb.cx, ba.cy - bb.cy) < ba.outer - ba.inner && ba.inner < bb.outer && bb.inner < ba.outer;
+  if (ba) return boxTouchesBand(b.box, ba);
+  if (bb) return boxTouchesBand(a.box, bb);
+  return plain(a.box, b.box);
+}
+
 /** Items whose ink matters when something lands on them. Lines and frames don't. */
 const CONTENT = new Set(['text', 'barcode', 'qr', 'image']);
 const CODES = new Set(['barcode', 'qr']);
@@ -103,7 +131,7 @@ export function bitmapLayoutProblems(elements: ReadonlyArray<TemplateElement>, f
   const problems: LayoutProblem[] = [];
   for (const { el, box } of placed) {
     if (!CODES.has(el.type)) continue;
-    const over = placed.filter((other) => other.el.id !== el.id && boxesOverlap(box, other.box)).map((other) => other.el);
+    const over = placed.filter((other) => other.el.id !== el.id && inkMeets({ el, box }, other, dpi, boxesOverlap)).map((other) => other.el);
     const overText = over.length ? `${over.some((o) => o.zIndex > el.zIndex) ? 'is under' : 'prints over'} ${listNames(over.map(itemName))}` : '';
     const lost = over.filter((o) => CODES.has(o.type));
     const lostText = lost.length ? `, so ${lost.length === 1 && over.length === 1 ? 'that' : listNames(lost.map(itemName))} won’t scan either` : '';
@@ -153,11 +181,20 @@ export function bitmapLayoutProblems(elements: ReadonlyArray<TemplateElement>, f
  */
 export function bitmapTextOverlaps(elements: ReadonlyArray<TemplateElement>, format: LabelFormat, values?: Values): LayoutProblem[] {
   if (format.type !== 'thermal') return [];
+  const dpi = format.dpi || 203;
   const texts = elements.filter((el) => el.type === 'text').map((el): { el: TemplateElement; box: Box | null } => ({ el, box: bitmapFootprint(el, values) })).filter((p): p is { el: TemplateElement; box: Box } => !!p.box);
   const over = new Map<string, { el: TemplateElement; under: TemplateElement[] }>();
   for (let i = 0; i < texts.length; i++) {
     for (let j = i + 1; j < texts.length; j++) {
       const a = texts[i], b = texts[j];
+      if (curveBand(a.el, a.box, dpi) || curveBand(b.el, b.box, dpi)) {
+        if (!inkMeets(a, b, dpi, () => true)) continue;
+        const [top, under] = a.el.zIndex >= b.el.zIndex ? [a.el, b.el] : [b.el, a.el];
+        const entry = over.get(top.id) ?? { el: top, under: [] };
+        entry.under.push(under);
+        over.set(top.id, entry);
+        continue;
+      }
       const w = Math.min(a.box.x + a.box.width, b.box.x + b.box.width) - Math.max(a.box.x, b.box.x);
       const h = Math.min(a.box.y + a.box.height, b.box.y + b.box.height) - Math.max(a.box.y, b.box.y);
       if (w <= 0 || h <= 0) continue;

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { Maximize2, Type, QrCode, Barcode, Square, Image, AlertCircle } from 'lucide-react';
-import { BarcodeFormat, LabelFormat, TemplateElement, TextElement, QRElement, BarcodeElement, LineElement, RectangleElement, ImageElement } from '@/lib/types';
+import { BarcodeFormat, LabelFormat, TemplateElement, TextElement, TextCurve, QRElement, BarcodeElement, LineElement, RectangleElement, ImageElement } from '@/lib/types';
 import { SegmentedIndicator } from '@/components/ui/Segmented';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { MANIFEST_FIELD_OPTIONS } from '@/lib/manifestFields';
@@ -18,6 +18,7 @@ import { describeUnprintable, elementUnprintable, plainPrinterText, plainReplace
 import { parseSizeInput, sizeProblem } from '@/lib/sizeInput';
 import { columnChoices, isMadeUpFieldName, readLastColumns } from '@/lib/lastColumns';
 import { Switch } from '@/components/ui/Switch';
+import { curvedTextBox, isRoundFormat } from '@/lib/roundLabel';
 
 interface PropertyPanelProps {
   element: TemplateElement | null;
@@ -308,7 +309,7 @@ function TextProps({ element, onUpdate, format, bitmap }: { element: TextElement
         rows={3}
         className="field field-sm w-full resize-y py-1.5"
       />}
-      <TextStyleControls first={element} onUpdate={onUpdate} format={format} bitmap={bitmap} />
+      <TextStyleControls first={element} onUpdate={onUpdate} format={format} bitmap={bitmap} single />
     </>
   );
 }
@@ -325,8 +326,17 @@ function MultiTextProps({ elements, onUpdate, format, bitmap }: { elements: Text
 }
 
 /** Size, weight, spacing, letter width, auto-fit, font and alignment. */
-function TextStyleControls({ first, onUpdate, format, bitmap }: { first: TextElement; onUpdate: (u: Partial<TemplateElement>) => void; format: LabelFormat; bitmap: boolean }) {
+function TextStyleControls({ first, onUpdate, format, bitmap, single = false }: { first: TextElement; onUpdate: (u: Partial<TemplateElement>) => void; format: LabelFormat; bitmap: boolean; single?: boolean }) {
   const isThermal = format.type === 'thermal';
+  // Curved text is drawn by the exact-picture renderer only.
+  const curve: TextCurve = bitmap && (first.curve === 'top' || first.curve === 'bottom') ? first.curve : 'none';
+  const curved = curve !== 'none';
+  const setCurve = (next: TextCurve) => {
+    if (next === curve) return;
+    // First time curved: give the text a round box (on a round label, the label's own circle).
+    const box = single && !curved && next !== 'none' ? curvedTextBox(first, format) : null;
+    onUpdate(box ? { curve: next, ...box } as Partial<TemplateElement> : { curve: next } as Partial<TemplateElement>);
+  };
   const widths = [bitmap ? 0.8 : 0.5, bitmap ? 1 : 0.6, bitmap ? 1.2 : 0.8];
   const currentWidth = first.charWidth ?? (bitmap ? 1 : 0.5);
   const autoFit = first.autoFit ?? bitmap;
@@ -336,7 +346,19 @@ function TextStyleControls({ first, onUpdate, format, bitmap }: { first: TextEle
         <CompactInput label="Pt" min={1} max={500} what="Text size" value={first.fontSize} onChange={(v) => onUpdate({ fontSize: v })} step={1} labelRight />
         <div className="min-w-0"><span className="block pb-1 text-sm text-zinc-400" aria-hidden="true">Weight</span><CompactSelect ariaLabel="Weight" value={first.fontWeight} options={['normal', 'bold']} labels={['Regular', 'Bold']} onChange={(v) => onUpdate({ fontWeight: v as 'normal' | 'bold' })} /></div>
       </div>
-      <CompactInput label="LH" min={0.5} max={5} what="Line spacing" value={first.lineHeight || 1.2} onChange={(v) => onUpdate({ lineHeight: v })} step={0.1} labelRight />
+      {bitmap && (
+        <Row label="Curve" id="text-curve-label" stacked>
+          <div className="segmented segmented-xs" role="group" aria-labelledby="text-curve-label">
+            <SegmentedIndicator index={(['none', 'top', 'bottom'] as const).indexOf(curve)} count={3} />
+            {([['none', 'Straight'], ['top', 'Top arc'], ['bottom', 'Bottom arc']] as const).map(([value, text]) => (
+              <button key={value} onClick={() => setCurve(value)} aria-pressed={curve === value}>{text}</button>
+            ))}
+          </div>
+          {curved && <p className="pt-1 text-sm text-zinc-400">Follows the circle inside its box{curve === 'top' ? ', along the top' : ', along the bottom'}. One line only.</p>}
+        </Row>
+      )}
+      {!bitmap && isThermal && isRoundFormat(format) && <p className="text-sm text-zinc-400">Curved text needs an exact-picture design.</p>}
+      {!curved && <CompactInput label="LH" min={0.5} max={5} what="Line spacing" value={first.lineHeight || 1.2} onChange={(v) => onUpdate({ lineHeight: v })} step={0.1} labelRight />}
       {isThermal && (
         <>
           <Row label="Letter width" id="letter-width-label" stacked>
@@ -357,21 +379,21 @@ function TextStyleControls({ first, onUpdate, format, bitmap }: { first: TextEle
       {bitmap && <>
         <Row label="Style"><CompactSelect ariaLabel="Style" value={first.fontStyle ?? 'normal'} options={['normal', 'italic']} labels={['Regular', 'Italic']} onChange={v => onUpdate({ fontStyle: v as 'normal' | 'italic' })} /></Row>
         <CompactInput label="Track" min={-50} max={200} what="Letter spacing" value={first.letterSpacing ?? 0} onChange={v => onUpdate({ letterSpacing: v })} step={0.25} labelRight />
-        <Row label="Sits at"><CompactSelect ariaLabel="Where the text sits in its box" value={first.verticalAlign ?? 'top'} options={['top', 'middle', 'bottom']} labels={['Top', 'Middle', 'Bottom']} onChange={v => onUpdate({ verticalAlign: v as 'top' | 'middle' | 'bottom' })} /></Row>
+        {!curved && <Row label="Sits at"><CompactSelect ariaLabel="Where the text sits in its box" value={first.verticalAlign ?? 'top'} options={['top', 'middle', 'bottom']} labels={['Top', 'Middle', 'Bottom']} onChange={v => onUpdate({ verticalAlign: v as 'top' | 'middle' | 'bottom' })} /></Row>}
       </>}
       {isThermal && !bitmap ? (
         <p className="text-sm text-zinc-400">Prints in the printer&rsquo;s built-in font.</p>
       ) : (
         <Row label="Font"><CompactSelect ariaLabel="Font" value={first.fontFamily} options={bitmap ? BITMAP_FONTS : ['Arial', 'Helvetica', 'IBM Plex Mono', 'Times New Roman', 'Courier', 'monospace']} onChange={(v) => onUpdate({ fontFamily: v })} /></Row>
       )}
-      <Row label="Align" id="text-align-label" stacked>
+      {!curved && <Row label="Align" id="text-align-label" stacked>
         <div className="segmented segmented-xs" role="group" aria-labelledby="text-align-label">
           <SegmentedIndicator index={['left', 'center', 'right'].indexOf(first.textAlign)} count={3} />
           {(['left', 'center', 'right'] as const).map((a) => (
             <button key={a} onClick={() => onUpdate({ textAlign: a })} aria-pressed={first.textAlign === a}>{a.charAt(0).toUpperCase() + a.slice(1)}</button>
           ))}
         </div>
-      </Row>
+      </Row>}
       {format.type === 'sheet' && <ColorRow label="Color" value={first.color} onChange={(v) => onUpdate({ color: v })} />}
     </>
   );

@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useId } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
-import { LabelType, COMMON_THERMAL_SIZES, COMMON_DPI_VALUES } from '@/lib/types';
+import { LabelType, LabelShape, COMMON_THERMAL_SIZES, COMMON_DPI_VALUES } from '@/lib/types';
 import { useFormatStore } from '@/lib/store';
 import { parsePDFFile, generateFormatName } from '@/lib/pdfParser';
 import { PlusIcon, FileIcon } from '@/app/icons';
@@ -28,6 +28,7 @@ export function AddFormatModal({ isOpen, onClose }: AddFormatModalProps) {
 
   const [width, setWidth] = useState('2');
   const [height, setHeight] = useState('1');
+  const [shape, setShape] = useState<LabelShape>('rectangle');
   const [dpi, setDpi] = useState(203);
   const [labelsAcross, setLabelsAcross] = useState(1);
   const [linerWidth, setLinerWidth] = useState('');
@@ -69,6 +70,7 @@ export function AddFormatModal({ isOpen, onClose }: AddFormatModalProps) {
       type,
       width: num(width) || 2,
       height: num(height) || 1,
+      ...(shape === 'circle' ? { shape } : {}),
     };
 
     if (type === 'thermal') {
@@ -107,6 +109,7 @@ export function AddFormatModal({ isOpen, onClose }: AddFormatModalProps) {
     setDescription('');
     setWidth('2');
     setHeight('1');
+    setShape('rectangle');
     setDpi(203);
     setLabelsAcross(1);
     setLinerWidth('');
@@ -123,10 +126,15 @@ export function AddFormatModal({ isOpen, onClose }: AddFormatModalProps) {
     setPdfUploaded(false);
   };
 
+  const presetShape = (preset: (typeof COMMON_THERMAL_SIZES)[number]): LabelShape => ('shape' in preset ? preset.shape : 'rectangle');
   const applyPreset = (preset: (typeof COMMON_THERMAL_SIZES)[number]) => {
     setWidth(preset.width.toString());
     setHeight(preset.height.toString());
-    setName(`${preset.name} Thermal`);
+    const round = presetShape(preset) === 'circle';
+    setShape(presetShape(preset));
+    setName(round ? `${preset.width}" Round Thermal` : `${preset.name} Thermal`);
+    // Round die-cut rolls: one across, centred on the backing, gap sensing.
+    if (round) { setLabelsAcross(1); setSideMarginThermal('0'); setHorizontalGapThermal('0'); }
   };
 
   const handlePDFUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -291,7 +299,7 @@ export function AddFormatModal({ isOpen, onClose }: AddFormatModalProps) {
               <p id={`${uid}-common`} className="field-label mb-1.5">Start from a common size</p>
               <CustomSelect
                 aria-labelledby={`${uid}-common`}
-                value={COMMON_THERMAL_SIZES.find((p) => String(p.width) === width && String(p.height) === height)?.name ?? ''}
+                value={COMMON_THERMAL_SIZES.find((p) => String(p.width) === width && String(p.height) === height && presetShape(p) === shape)?.name ?? ''}
                 onChange={(value) => { const preset = COMMON_THERMAL_SIZES.find((p) => p.name === value); if (preset) applyPreset(preset); }}
                 placeholder="Pick one, or type the size below"
                 options={COMMON_THERMAL_SIZES.map((preset) => ({ value: preset.name, label: preset.name }))}
@@ -327,6 +335,19 @@ export function AddFormatModal({ isOpen, onClose }: AddFormatModalProps) {
                 className="field w-full"
               />
             </div>
+          </div>
+
+          {/* Shape */}
+          <div>
+            <p id={`${uid}-shape`} className="field-label mb-1.5">Shape</p>
+            <div className="segmented" role="group" aria-labelledby={`${uid}-shape`}>
+              <SegmentedIndicator index={shape === 'circle' ? 1 : 0} count={2} />
+              <button type="button" onClick={() => setShape('rectangle')} aria-pressed={shape === 'rectangle'}>Rectangle</button>
+              <button type="button" onClick={() => setShape('circle')} aria-pressed={shape === 'circle'}>Round</button>
+            </div>
+            {shape === 'circle' && (
+              <p className="mt-1 text-xs text-zinc-400">Width and height are the circle&rsquo;s size. The designer shades the corners and keeps a dashed safe line inside the edge.</p>
+            )}
           </div>
 
           {/* Thermal-specific fields */}

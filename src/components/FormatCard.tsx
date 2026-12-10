@@ -29,6 +29,7 @@ export function FormatCard({ format, isSelected, onClick }: FormatCardProps) {
         <span className="block truncate text-sm font-medium text-zinc-100">{format.name}</span>
         <span className="mt-0.5 block truncate text-xs text-zinc-400">
           {formatDimensions(format.width, format.height)}
+          {format.shape === 'circle' ? ' round' : ''}
           {' · '}
           {isThermal
             ? ((format.labelsAcross || 1) > 1 ? `Roll, ${format.labelsAcross} across` : 'Roll')

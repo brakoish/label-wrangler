@@ -125,6 +125,66 @@ async function textArtwork(e: TextElement, content: string, dpi: number, editing
   }
 }
 
+// Curved text (TextElement.curve): the straight line of text is bent around
+// the circle that fits inside the element's box, hugging its edge, at the top
+// (reading clockwise) or the bottom (reading left to right, upright). Used on
+// round labels. Straight text never comes here, so its pixels are unchanged.
+const CURVE_MAX_SPAN = Math.PI; // half the circle, for each of top and bottom
+async function curvedTextArtwork(e: TextElement, content: string, dpi: number, editing = false): Promise<Artwork> {
+  const width = Math.round(e.width), height = Math.round(e.height);
+  const line = content.replace(/\s*\n\s*/g, ' ');
+  const fontSize = finite(e.fontSize, .5, 200, 'font size');
+  const min = e.autoFit !== false ? finite(e.minFontSize ?? Math.min(4, fontSize), .5, fontSize, 'minimum font size') : fontSize;
+  const outer = Math.min(width, height) / 2;
+  let size = fontSize;
+  let straight: Artwork;
+  let span: number;
+  let mid: number;
+  for (;;) {
+    straight = await textArtwork({ ...e, autoFit: false, fontSize: size, width: 12000, height: 12000, textAlign: 'left' }, line, dpi);
+    mid = outer - straight.height / 2;
+    span = mid > 0 ? straight.width / mid : Infinity;
+    const fits = straight.height < outer && span <= CURVE_MAX_SPAN;
+    if (fits) break;
+    if (size <= min) {
+      if (editing && mid > 0) break;
+      throw new Error('Curved text is too long for its circle. Make the box bigger, reduce type size, or enable Auto-fit.');
+    }
+    size = Math.max(min, Math.round((size - .25) * 100) / 100);
+  }
+  const overflow = !(straight.height < outer && span <= CURVE_MAX_SPAN);
+  const { data: src, info } = await sharp(straight.png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const sw = info.width, sh = info.height;
+  const alpha = (u: number, v: number) => {
+    if (u < 0 || v < 0 || u > sw - 1 || v > sh - 1) return 0;
+    const x0 = Math.floor(u), y0 = Math.floor(v), x1 = Math.min(sw - 1, x0 + 1), y1 = Math.min(sh - 1, y0 + 1), fx = u - x0, fy = v - y0;
+    const a = (x: number, y: number) => src[(y * sw + x) * 4 + 3];
+    return (a(x0, y0) * (1 - fx) + a(x1, y0) * fx) * (1 - fy) + (a(x0, y1) * (1 - fx) + a(x1, y1) * fx) * fy;
+  };
+  const ink = colour(e.color);
+  const full = ink.length === 4 ? ink.replace(/[a-f\d]/gi, c => c + c) : ink;
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(full.slice(i, i + 2), 16));
+  const out = Buffer.alloc(width * height * 4);
+  const cx = width / 2, cy = height / 2, top = e.curve !== 'bottom';
+  // Too long (a draft while editing): show the part that fits the half circle.
+  const shown = Math.min(span, CURVE_MAX_SPAN), start = -shown / 2, end = shown * mid;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const dx = x + .5 - cx, dy = y + .5 - cy, radius = Math.hypot(dx, dy);
+    // Angle along the text from its middle: clockwise from 12 o'clock on top,
+    // anticlockwise from 6 o'clock at the bottom so the text reads upright.
+    const angle = top ? Math.atan2(dx, -dy) : Math.atan2(dx, dy);
+    const along = (angle - start) * mid;
+    if (along < 0 || along > end) continue;
+    const u = along - .5;
+    const v = (top ? outer - radius : radius - (outer - sh)) - .5;
+    const a = alpha(u, v);
+    if (!a) continue;
+    const p = (y * width + x) * 4;
+    out[p] = r; out[p + 1] = g; out[p + 2] = b; out[p + 3] = Math.round(a);
+  }
+  return { fittedFontSize: size, overflow, png: await sharp(out, { raw: { width, height, channels: 4 } }).png().toBuffer(), width, height };
+}
+
 async function symbolArtwork(e: Extract<TemplateElement, { type: 'qr' | 'barcode' }>, value: string, dpi: number): Promise<Artwork> {
   const width = Math.round(e.width), height = Math.round(e.height);
   let shapes = '';
@@ -166,6 +226,7 @@ async function elementArtwork(e: TemplateElement, values: Record<string, string>
     const value = resolveThermalContent(e, values);
     if (!value.trim()) { if (e.type !== 'text') throw new Error('Missing QR/barcode value'); return null; }
     if (value.length > 8192 || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value)) throw new Error('Unsupported control character or oversized content');
+    if (e.type === 'text' && (e.curve === 'top' || e.curve === 'bottom')) return curvedTextArtwork(e, value, dpi, editing);
     if (e.type === 'text') {
       const text = await textArtwork(e, value, dpi, editing);
       if (text.overflow) {
@@ -306,7 +367,7 @@ export async function fitBitmapCopy(template: LabelTemplate, format: LabelFormat
   const adjustments: Array<{ elementId: string; from: number; to: number }> = [];
   const issues: Array<{ elementId: string; message: string }> = [];
   for (const e of elements) {
-    if (e.type !== 'text') continue;
+    if (e.type !== 'text' || e.curve === 'top' || e.curve === 'bottom') continue;
     const content = resolveThermalContent(e, values);
     if (!content.trim()) continue;
     try {

@@ -3,11 +3,16 @@
 export type LabelType = 'thermal' | 'sheet';
 
 // Base label format — defines the physical media
+/** The die-cut shape of each label. Round labels print on their square box; only the circle inside it is label. */
+export type LabelShape = 'rectangle' | 'circle';
+
 export interface LabelFormat {
   id: string;
   name: string;
   description?: string;
   type: LabelType;
+  /** Missing or null means rectangle (every size made before round labels). */
+  shape?: LabelShape | null;
 
   // Label dimensions (inches)
   width: number;
@@ -60,6 +65,7 @@ export const COMMON_THERMAL_SIZES = [
   { name: '3" × 2"', width: 3, height: 2 },
   { name: '1" × 0.5"', width: 1, height: 0.5 },
   { name: '0.5" × 0.5"', width: 0.5, height: 0.5 },
+  { name: '1.25" round', width: 1.25, height: 1.25, shape: 'circle' },
 ] as const;
 
 export const COMMON_SHEET_SIZES = [
@@ -139,7 +145,13 @@ export interface TextElement extends TemplateElementBase {
   /** Extra dot spacing between characters (ZPL ^A and ^CI don't expose this
    *  directly; we implement it in SVG via letterSpacing only). Optional. */
   letterSpacing?: number;
+  /** Curved text for round labels (exact-picture designs only): bends the
+   *  text around the circle that fits inside the box, along its top edge or
+   *  its bottom edge. Missing or 'none' = straight. */
+  curve?: TextCurve;
 }
+
+export type TextCurve = 'none' | 'top' | 'bottom';
 
 // QR Code element
 export interface QRElement extends TemplateElementBase {

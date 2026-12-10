@@ -2875,7 +2875,7 @@ function NewRunContent() {
 
 // Inline ZPL preview via zpl-renderer-js WASM: exactly what the printer
 // makes, so label edges are off unless asked for (rolls with 2+ across).
-function LocalZplPreview({ state, message, hint = 'Fix the value or the design, then check again.', format, blanks = [] }: { state: RunPreviewState; message?: string; hint?: string; format: { width: number; height: number; dpi?: number; type: string; labelsAcross?: number; horizontalGapThermal?: number; sideMarginThermal?: number; linerWidth?: number }; blanks?: ReadonlyArray<PreviewBlankBox> }) {
+function LocalZplPreview({ state, message, hint = 'Fix the value or the design, then check again.', format, blanks = [] }: { state: RunPreviewState; message?: string; hint?: string; format: { width: number; height: number; dpi?: number; type: string; shape?: string | null; labelsAcross?: number; horizontalGapThermal?: number; sideMarginThermal?: number; linerWidth?: number }; blanks?: ReadonlyArray<PreviewBlankBox> }) {
   const [showEdges, setShowEdges] = useState(false);
   // Big labels (4" × 6") shrink to fit the page; "Zoom in" shows them at
   // print size so small text can be checked, scrolling inside the frame.

@@ -60,7 +60,7 @@ export function BitmapTemplateActions({ source, format, values = {}, onCreated, 
     if (!draft || !proof || !prepared) return;
     setBusy(true); setError('');
     try {
-      let target = useFormatStore.getState().formats.find(f => f.type === 'thermal' && f.width === draft.format.width && f.height === draft.format.height && (f.dpi || 203) === draft.format.dpi && (f.labelsAcross || 1) === (draft.format.labelsAcross || 1) && (f.horizontalGapThermal || 0) === (draft.format.horizontalGapThermal || 0) && (f.linerWidth || 0) === (draft.format.linerWidth || 0) && (f.sideMarginThermal || 0) === (draft.format.sideMarginThermal || 0));
+      let target = useFormatStore.getState().formats.find(f => f.type === 'thermal' && f.width === draft.format.width && f.height === draft.format.height && (f.dpi || 203) === draft.format.dpi && (f.labelsAcross || 1) === (draft.format.labelsAcross || 1) && (f.horizontalGapThermal || 0) === (draft.format.horizontalGapThermal || 0) && (f.linerWidth || 0) === (draft.format.linerWidth || 0) && (f.sideMarginThermal || 0) === (draft.format.sideMarginThermal || 0) && (f.shape === 'circle') === (draft.format.shape === 'circle'));
       if (!target) {
         const { id: _id, createdAt: _c, updatedAt: _u, ...spec } = draft.format;
         void _id; void _c; void _u;

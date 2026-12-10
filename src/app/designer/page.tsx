@@ -37,6 +37,7 @@ import { GlobalElementPicker } from '@/components/designer/GlobalElementPicker';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { safeNextPath } from '@/lib/safeRedirect';
 import { freeSpot, itemName, layoutProblems, printedBounds, withAllEdges, type Box, type LayoutProblem } from '@/lib/designerLayout';
+import { roundLabelProblems } from '@/lib/roundLabel';
 import { bitmapLayoutProblems, bitmapTextOverlaps } from '@/lib/bitmapLayout';
 import { describeUnprintable, elementUnprintable, plainPrinterText, plainReplacement, usesPrinterFont } from '@/lib/printerCharacters';
 import { designSampleValues } from '@/lib/sampleValues';
@@ -496,17 +497,23 @@ function DesignerContent() {
     const bitmap = currentTemplate.thermalRenderMode === 'bitmap-v1';
     return textAutoFix(currentTemplate.elements, textProblem.ids[0], currentFormat, previewValues, bitmap, bitmap ? {} : { measured });
   }, [textProblem, currentTemplate, currentFormat, previewValues, measured]);
+  // Round labels: items that reach past the circle (a warning, never a stop).
+  const roundProblems = useMemo<LayoutProblem[]>(() => {
+    if (!currentTemplate || currentTemplate.summaryOnly || !currentFormat) return [];
+    const offLabel = new Set(designProblems.filter((p) => p.kinds.includes('off-label')).map((p) => p.ids[0]));
+    return roundLabelProblems(currentTemplate.elements, currentFormat, { values: previewValues, measured, bitmap: currentTemplate.thermalRenderMode === 'bitmap-v1', skip: offLabel });
+  }, [currentTemplate, currentFormat, designProblems, previewValues, measured]);
   // Characters the printer's own font can't print, outlined on the canvas too.
   const canvasProblems = useMemo<LayoutProblem[]>(() => {
-    if (!currentTemplate || currentTemplate.summaryOnly || !usesPrinterFont(currentFormat, currentTemplate)) return designProblems;
+    if (!currentTemplate || currentTemplate.summaryOnly || !usesPrinterFont(currentFormat, currentTemplate)) return [...designProblems, ...roundProblems];
     const characters = currentTemplate.elements.flatMap((el): LayoutProblem[] => {
       const chars = elementUnprintable(el, previewValues);
       if (!chars.length) return [];
       const name = itemName(el);
       return [{ kind: 'characters', kinds: ['characters'], ids: [el.id], message: `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${describeUnprintable(chars).replace(/^The printer/, 'the printer')}` }];
     });
-    return [...designProblems, ...characters];
-  }, [currentTemplate, currentFormat, designProblems, previewValues]);
+    return [...designProblems, ...roundProblems, ...characters];
+  }, [currentTemplate, currentFormat, designProblems, roundProblems, previewValues]);
 
   // A run's own layout that isn't open (yet): say so, with the way back to the run, never the design list.
   if (runOnly && (!currentTemplate || currentTemplate.summaryOnly || !currentFormat)) {
@@ -1186,7 +1193,7 @@ function DesignerContent() {
           onUpdateSelected={handleUpdateSelectedElements}
           bitmap={currentTemplate.thermalRenderMode === 'bitmap-v1'}
           allElements={currentTemplate.elements}
-          problems={selectedElement ? designProblems.filter((p) => p.ids.includes(selectedElement.id)).map((p) => ({ text: withAllEdges(p.barcodeFit ? barcodePlainSentence(problemText(p)) : problemText(p), p.edges), blocking: !!p.blocking })) : []}
+          problems={selectedElement ? [...designProblems, ...roundProblems].filter((p) => p.ids.includes(selectedElement.id)).map((p) => ({ text: withAllEdges(p.barcodeFit ? barcodePlainSentence(problemText(p)) : problemText(p), p.edges), blocking: !!p.blocking })) : []}
           onArrange={(action: AlignAction) => {
             beginGesture();
             const arranged = arrangeElements(currentTemplate.elements.filter(e => selectedIds.has(e.id) && !e.locked), action);

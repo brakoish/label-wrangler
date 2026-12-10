@@ -6,6 +6,8 @@ export const formats = pgTable("formats", {
   name: text("name").notNull(),
   description: text("description"),
   type: text("type").notNull(),
+  // 'circle' for round die-cut labels; null = rectangle. Added by scripts/round-labels/schema.sql.
+  shape: text("shape"),
   width: real("width").notNull(),
   height: real("height").notNull(),
   dpi: integer("dpi"),

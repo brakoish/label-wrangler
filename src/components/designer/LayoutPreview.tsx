@@ -11,6 +11,7 @@ import { renderSheetLabelSvg } from '@/lib/sheetPrint';
 import { layoutThermalText, wrapThermalText } from '@/lib/thermalTextLayout';
 import { barcodeViewBox } from '@/lib/barcodeViewBox';
 import { friendlyFieldName } from '@/lib/fieldLabels';
+import { isCurvedText, isRoundFormat } from '@/lib/roundLabel';
 
 interface LayoutPreviewProps {
   format: LabelFormat;
@@ -75,6 +76,7 @@ function MiniElements({ elements, vbW, format, testData }: { elements: TemplateE
   const sorted = [...elements].sort((a, b) => a.zIndex - b.zIndex);
   const isThermal = format.type === 'thermal';
   const dpi = format.dpi || 203;
+  const curveId = `curve-${useId().replace(/:/g, '')}`;
   return (
     <>
       {sorted.map((el) => {
@@ -82,6 +84,21 @@ function MiniElements({ elements, vbW, format, testData }: { elements: TemplateE
           case 'text': {
             const te = el as TextElement;
             const fullText = resolveElementContent(te, testData);
+            if (isThermal && isCurvedText(te)) {
+              // A sketch of curved text: on the circle inside its box, top or bottom.
+              const size = te.fontSize * (dpi / 72), outer = Math.min(el.width, el.height) / 2;
+              const cx = el.x + el.width / 2, cy = el.y + el.height / 2;
+              const top = te.curve === 'top', r = Math.max(1, top ? outer - size * 0.8 : outer - size * 0.2);
+              const d = `M${cx - r} ${cy}A${r} ${r} 0 0 ${top ? 1 : 0} ${cx + r} ${cy}`;
+              return (
+                <g key={el.id}>
+                  <path id={`${curveId}-${el.id}`} d={d} fill="none" />
+                  <text fontSize={size} fontFamily={te.fontFamily} fontWeight={te.fontWeight} fill="#000000" opacity={0.9} textAnchor="middle">
+                    <textPath href={`#${curveId}-${el.id}`} startOffset="50%">{fullText.replace(/\s*\n\s*/g, ' ')}</textPath>
+                  </text>
+                </g>
+              );
+            }
             const thermalLayout = isThermal && te.autoFit === true
               ? layoutThermalText({
                   content: fullText,
@@ -388,6 +405,8 @@ function SheetLayout({ format, elements, testData, testDataByLabel, selectedLabe
 
 function RollLayout({ format, elements, testData }: LayoutPreviewProps) {
   const { vbW: contentW, vbH: contentH } = getLabelViewBox(format);
+  const round = isRoundFormat(format);
+  const clipId = `round-${useId().replace(/:/g, '')}`;
   const across = format.labelsAcross || 1;
   const labelW = format.width;
   const labelH = format.height;
@@ -418,6 +437,7 @@ function RollLayout({ format, elements, testData }: LayoutPreviewProps) {
           role="img"
           aria-label="Roll layout"
         >
+          {round && <defs><clipPath id={clipId} clipPathUnits="userSpaceOnUse"><ellipse cx={contentW / 2} cy={contentH / 2} rx={contentW / 2} ry={contentH / 2} /></clipPath></defs>}
           {/* Liner */}
           <rect x={pad} y={0} width={linerW} height={viewH} fill="#e5e7eb" stroke="#d1d5db" strokeWidth={linerW * 0.005} />
           {/* Labels */}
@@ -427,9 +447,14 @@ function RollLayout({ format, elements, testData }: LayoutPreviewProps) {
               const y = pad + row * (labelH + labelGap);
               return (
                 <g key={`${row}-${col}`}>
-                  <rect x={x} y={y} width={labelW} height={labelH} fill="#ffffff" stroke="#d1d5db" strokeWidth={linerW * 0.003} />
+                  {round
+                    ? <ellipse cx={x + labelW / 2} cy={y + labelH / 2} rx={labelW / 2} ry={labelH / 2} fill="#ffffff" stroke="#d1d5db" strokeWidth={linerW * 0.003} />
+                    : <rect x={x} y={y} width={labelW} height={labelH} fill="#ffffff" stroke="#d1d5db" strokeWidth={linerW * 0.003} />}
                   <svg x={x} y={y} width={labelW} height={labelH} viewBox={`0 0 ${contentW} ${contentH}`} preserveAspectRatio="xMidYMid meet">
-                    <MiniElements elements={elements} vbW={contentW} vbH={contentH} format={format} testData={testData} />
+                    {/* Round labels: only what lands on the circle shows. */}
+                    <g clipPath={round ? `url(#${clipId})` : undefined}>
+                      <MiniElements elements={elements} vbW={contentW} vbH={contentH} format={format} testData={testData} />
+                    </g>
                   </svg>
                 </g>
               );

@@ -14,17 +14,13 @@ export function LabelGlyph({ format }: { format: LabelFormat | null }) {
   const pad = box * 0.08;
   return (
     <svg viewBox={`${-pad} ${-pad} ${box * 1.6 + pad * 2} ${box + pad * 2}`} className="h-full w-full" aria-hidden="true">
-      {Array.from({ length: across }).map((_, i) => (
-        <rect
-          key={i}
-          x={(box * 1.6 - totalW) / 2 + i * (format.width + gap)}
-          y={(box - format.height) / 2}
-          width={format.width}
-          height={format.height}
-          rx={Math.min(format.width, format.height) * 0.08}
-          fill="#a1a1aa"
-        />
-      ))}
+      {Array.from({ length: across }).map((_, i) => {
+        const x = (box * 1.6 - totalW) / 2 + i * (format.width + gap);
+        const y = (box - format.height) / 2;
+        return format.shape === 'circle'
+          ? <ellipse key={i} cx={x + format.width / 2} cy={y + format.height / 2} rx={format.width / 2} ry={format.height / 2} fill="#a1a1aa" />
+          : <rect key={i} x={x} y={y} width={format.width} height={format.height} rx={Math.min(format.width, format.height) * 0.08} fill="#a1a1aa" />;
+      })}
     </svg>
   );
 }

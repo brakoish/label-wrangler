@@ -1,4 +1,5 @@
 import type { LabelFormat } from '@/lib/types';
+import { isRoundFormat } from '@/lib/roundLabel';
 
 /**
  * Transparent SVG overlay that draws each label's boundary on top of a
@@ -28,6 +29,7 @@ export function LabelOutlineOverlay({ format }: { format: LabelFormat }) {
   // Stroke scales with label size so it reads on both tiny 0.5" and 4x6" labels.
   const stroke = Math.max(0.005, Math.min(labelW, labelH) * 0.015);
   const labelPillRadius = Math.min(labelW, labelH) * 0.08;
+  const round = isRoundFormat(format);
 
   return (
     <>
@@ -41,6 +43,24 @@ export function LabelOutlineOverlay({ format }: { format: LabelFormat }) {
           sideMargin + lane*(labelW+gap), same math as generateZPL. */}
       {Array.from({ length: across }).map((_, lane) => {
         const x = effectiveSideM + lane * (labelW + gap);
+        if (round) {
+          // Round labels: the circle is the label; the square around it is backing paper.
+          return (
+            <g key={lane}>
+              <ellipse
+                cx={x + labelW / 2}
+                cy={labelH / 2}
+                rx={labelW / 2}
+                ry={labelH / 2}
+                fill="none"
+                stroke="#d97706"
+                strokeOpacity={0.8}
+                strokeWidth={stroke}
+                strokeDasharray={`${stroke * 4} ${stroke * 2}`}
+              />
+            </g>
+          );
+        }
         return (
           <g key={lane}>
             <rect

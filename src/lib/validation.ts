@@ -28,8 +28,8 @@ function strings(value: unknown, field: string) {
  * - textAlign: ZPL prints anything else as left (^FB ...,L), the sheet as start.
  * - objectFit: ZPL and the sheet both draw anything else as contain.
  * - barcodeFormat: ZPL prints anything else as CODE128 (^BC).
- * - verticalAlign, fontStyle: only the bitmap renderer reads them, and it
- *   treats a missing value as top / normal.
+ * - verticalAlign, fontStyle, curve: only the bitmap renderer reads them,
+ *   and it treats a missing value as top / normal / straight.
  * These values are escaped wherever they are rendered, so this is about
  * saving, not safety.
  */
@@ -37,6 +37,7 @@ const COERCED: Record<string, { allowed: readonly string[]; fallback: string }> 
   fontStyle: { allowed: ['normal','italic'], fallback: 'normal' },
   textAlign: { allowed: ['left','center','right'], fallback: 'left' },
   verticalAlign: { allowed: ['top','middle','bottom'], fallback: 'top' },
+  curve: { allowed: ['none','top','bottom'], fallback: 'none' },
   objectFit: { allowed: ['contain','cover','fill'], fallback: 'contain' },
   barcodeFormat: { allowed: ['CODE128','CODE39','UPC','EAN13','EAN8','ITF14'], fallback: 'CODE128' },
 };
@@ -87,7 +88,7 @@ function elements(value: unknown, designPictures = false) {
 }
 const fields = {
   template: ['name','description','formatId','elements','thermalRenderMode','archivedAt','expectedUpdatedAt'],
-  format: ['name','description','type','width','height','dpi','labelsAcross','linerWidth','horizontalGapThermal','sideMarginThermal','labelGap','sheetWidth','sheetHeight','columns','rows','labelsPerSheet','topMargin','sideMargin','horizontalGap','verticalGap'],
+  format: ['name','description','type','shape','width','height','dpi','labelsAcross','linerWidth','horizontalGapThermal','sideMarginThermal','labelGap','sheetWidth','sheetHeight','columns','rows','labelsPerSheet','topMargin','sideMargin','horizontalGap','verticalGap'],
   run: ['imageSelections','leaveOff','layoutOverride','name','templateId','presetId','staticValues','fieldMappings','dataSource','sourceData','mappedField','status','totalLabels','printedCount','notes','completedAt','pinnedAt','pinned','progressOnly','resetProgress','expectedPrintedCount'],
   preset: ['name','templateId','staticDefaults','fieldMappings','mappedField','csvColumn','touch'],
   global: ['name','description','elements'],
@@ -148,6 +149,7 @@ export function validate(data: Data, entity: Entity, create = false): Data {
   for (const k of ['pinned','touch','progressOnly','resetProgress']) if (data[k] !== undefined && typeof data[k] !== 'boolean') invalid(k);
   if (entity==='format') {
     if (data.type !== undefined && !['sheet','thermal'].includes(String(data.type))) invalid('format type');
+    if (data.shape != null && !['rectangle','circle'].includes(String(data.shape))) invalid('label shape');
     for (const k of ['width','height','sheetWidth','sheetHeight','linerWidth']) if (data[k]!==undefined && (data[k]!==null || k==='width' || k==='height')) number(data[k],k,0.01,100);
     for (const k of ['horizontalGapThermal','sideMarginThermal','labelGap','topMargin','sideMargin','horizontalGap','verticalGap']) if(data[k]!=null) number(data[k],k,0,100);
     for (const k of ['labelsAcross','columns','rows','labelsPerSheet']) if(data[k]!=null) number(data[k],k,1,10000,true);

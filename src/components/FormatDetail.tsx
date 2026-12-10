@@ -8,6 +8,7 @@ import { Menu } from '@/components/ui/Menu';
 import { Check, X } from 'lucide-react';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { SizeInput } from '@/components/SizeInput';
+import { SegmentedIndicator } from '@/components/ui/Segmented';
 
 interface FormatDetailProps {
   format: LabelFormat;
@@ -79,7 +80,7 @@ export function FormatDetail({ format, onDelete, onUpdate }: FormatDetailProps) 
                 ) : (
                   format.description && <p className="text-zinc-400 mt-1">{format.description}</p>
                 )}
-                <p className="mt-1 text-sm text-zinc-400">{isThermal ? 'Thermal roll' : 'Sheet labels'}</p>
+                <p className="mt-1 text-sm text-zinc-400">{isThermal ? 'Thermal roll' : 'Sheet labels'}{format.shape === 'circle' ? ' · Round' : ''}</p>
               </div>
             </div>
 
@@ -136,7 +137,14 @@ export function FormatDetail({ format, onDelete, onUpdate }: FormatDetailProps) 
                 <span className="text-base font-normal text-zinc-400">&quot;</span>
               </div>
             ) : (
-              <div className="text-2xl font-semibold text-zinc-100 tabular-nums">{formatDimensions(format.width, format.height)}</div>
+              <div className="text-2xl font-semibold text-zinc-100 tabular-nums">{formatDimensions(format.width, format.height)}{format.shape === 'circle' && <span className="text-base font-normal text-zinc-400"> round</span>}</div>
+            )}
+            {editing && (
+              <div className="segmented mt-2" role="group" aria-label="Shape">
+                <SegmentedIndicator index={d('shape') === 'circle' ? 1 : 0} count={2} />
+                <button type="button" onClick={() => setD('shape', 'rectangle')} aria-pressed={d('shape') !== 'circle'}>Rectangle</button>
+                <button type="button" onClick={() => setD('shape', 'circle')} aria-pressed={d('shape') === 'circle'}>Round</button>
+              </div>
             )}
           </SpecCard>
 
@@ -386,7 +394,9 @@ function RollPreview({ format }: { format: LabelFormat }) {
     for (let col = 0; col < across; col++) {
       const x = pad + effectiveSideM + col * (labelW + gapH);
       const y = pad + row * (labelH + labelGap);
-      labels.push(
+      labels.push(format.shape === 'circle'
+        ? <ellipse key={`${row}-${col}`} cx={x + labelW / 2} cy={y + labelH / 2} rx={labelW / 2} ry={labelH / 2} fill="#52525b" />
+        : (
         <rect
           key={`${row}-${col}`}
           x={x}
@@ -396,7 +406,7 @@ function RollPreview({ format }: { format: LabelFormat }) {
           fill="#52525b"
           rx={linerW * 0.005}
         />
-      );
+      ));
     }
   }
 

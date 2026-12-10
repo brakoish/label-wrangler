@@ -13,6 +13,7 @@ import { plainRenderWarning, type Box, type LayoutProblem } from '@/lib/designer
 import { DesignNotice, type NoticeAction } from './DesignNotice';
 import { ZoomControl } from './ZoomControl';
 import { useFrameSize } from './useFrameSize';
+import { isRoundFormat, roundCornersPath, roundGuide, ROUND_SAFE_MARGIN_IN } from '@/lib/roundLabel';
 
 interface LabelPreviewProps {
   format: LabelFormat;
@@ -103,6 +104,7 @@ export function LabelPreview({ format, elements, selectedElementIds, editorOrien
     });
   }, []);
   const nativeThermal = format.type === 'thermal' && !bitmap;
+  const round = isRoundFormat(format);
   useEffect(() => { onInkChange?.(inks as Record<string, InkOffset>); }, [inks, onInkChange]);
 
   // The box the label fits into, measured once it has its size (and again
@@ -738,6 +740,17 @@ export function LabelPreview({ format, elements, selectedElementIds, editorOrien
               </g>
             ))}
           </g>
+
+          {/* Round labels: the backing paper around the circle is shaded (it
+              prints, but nothing sticks there), with a dashed line for the
+              safe area. Drawing only: the printed label is unchanged. */}
+          {round && (
+            <g pointerEvents="none" data-round-guide>
+              <path d={roundCornersPath(0, 0, viewBoxWidth, viewBoxHeight)} fillRule="evenodd" fill="#71717a" fillOpacity={0.45} />
+              <ellipse cx={viewBoxWidth / 2} cy={viewBoxHeight / 2} rx={viewBoxWidth / 2} ry={viewBoxHeight / 2} fill="none" stroke="#52525b" strokeWidth={Math.min(viewBoxWidth, viewBoxHeight) * 0.006} />
+              {(() => { const g = roundGuide(viewBoxWidth, viewBoxHeight, ROUND_SAFE_MARGIN_IN * (viewBoxWidth / format.width)); const sw = Math.min(viewBoxWidth, viewBoxHeight) * 0.004; return <ellipse cx={g.cx} cy={g.cy} rx={g.rx} ry={g.ry} fill="none" stroke="#d97706" strokeOpacity={0.7} strokeWidth={sw} strokeDasharray={`${sw * 4} ${sw * 3}`} />; })()}
+            </g>
+          )}
 
           {marquee && <rect x={Math.min(marquee.x, marquee.endX)} y={Math.min(marquee.y, marquee.endY)} width={Math.abs(marquee.x - marquee.endX)} height={Math.abs(marquee.y - marquee.endY)} fill="#f59e0b22" stroke="#f59e0b" strokeWidth={totalW / svgW} pointerEvents="none" />}
           {/* Group selection bounding box + handles (shown when multi-selected) */}

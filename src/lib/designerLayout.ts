@@ -120,7 +120,7 @@ function intersection(a: Box, b: Box): number {
   return w > 0 && h > 0 ? w * h : 0;
 }
 
-export type LayoutProblemKind = 'overlap' | 'off-label' | 'wider-than-box' | 'characters' | 'barcode-tight';
+export type LayoutProblemKind = 'overlap' | 'off-label' | 'wider-than-box' | 'characters' | 'barcode-tight' | 'outside-round';
 
 export interface LayoutProblem {
   /** The main problem; `kinds` lists all of them for this item. */
