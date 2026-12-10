@@ -933,10 +933,22 @@ function NewRunContent() {
   const designChoices = useMemo(() => {
     const live = templates.filter((t) => !isRunLayoutId(t.id) && (!t.archivedAt || t.id === templateId));
     const { matching, rest } = designsInCategoryFirst(live, designCategories, productKind);
-    if (!matching.length) return { list: live, kind: null, hidden: 0 };
+    if (!matching.length) return { list: live, all: live, kind: null, hidden: 0 };
     const list = showAllDesigns ? [...matching, ...rest] : [...matching, ...rest.filter((t) => t.id === templateId)];
-    return { list, kind: productKind, hidden: live.length - list.length };
+    // A search looks through every design, this category's first.
+    return { list, all: [...matching, ...rest], kind: productKind, hidden: live.length - list.length };
   }, [templates, templateId, designCategories, productKind, showAllDesigns]);
+
+  // One design in the picker: its name, and its label size underneath.
+  const designOption = (t: LabelTemplate) => {
+    const f = formats.find((x) => x.id === t.formatId);
+    return {
+      value: t.id,
+      label: t.name,
+      // The size once: many label size names already say it.
+      sublabel: f ? (f.name.includes(`${f.width}" × ${f.height}"`) || f.name.includes(`${f.width}"×${f.height}"`) ? f.name : `${f.name} — ${f.width}" × ${f.height}"`) : '',
+    };
+  };
 
   useEffect(() => {
     if (inputMode !== 'manifest' || !selectedManifestPackageSummary) return;
@@ -2025,15 +2037,11 @@ function NewRunContent() {
                     value={templateId}
                     onChange={setTemplateId}
                     placeholder="Choose a label design…"
-                    options={designChoices.list.map((t) => {
-                      const f = formats.find((x) => x.id === t.formatId);
-                      return {
-                        value: t.id,
-                        label: t.name,
-                        // The size once: many label size names already say it.
-                        sublabel: f ? (f.name.includes(`${f.width}" × ${f.height}"`) || f.name.includes(`${f.width}"×${f.height}"`) ? f.name : `${f.name} — ${f.width}" × ${f.height}"`) : '',
-                      };
-                    })}
+                    options={designChoices.list.map(designOption)}
+                    searchable
+                    searchOptions={designChoices.all.map(designOption)}
+                    searchPlaceholder="Search designs or sizes"
+                    noMatchText="No designs match that search."
                   />
                 )}
                 {designChoices.kind && (designChoices.hidden > 0 || showAllDesigns) && (

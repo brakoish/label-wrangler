@@ -3,8 +3,9 @@
 import { useState, useRef, useEffect, useLayoutEffect, useId } from 'react';
 import { onDialogOpen } from './dialogStack';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Check } from 'lucide-react';
+import { ChevronDown, Check, Search, X } from 'lucide-react';
 import { usePresence } from './usePresence';
+import { filterOptions } from './selectSearch';
 
 interface SelectOption {
   value: string;
@@ -25,20 +26,43 @@ interface CustomSelectProps {
   'aria-label'?: string;
   'aria-labelledby'?: string;
   disabled?: boolean;
+  /** Show a search box at the top of the open list (full size only). */
+  searchable?: boolean;
+  /** What a search looks through, if more than the options listed before typing. */
+  searchOptions?: SelectOption[];
+  searchPlaceholder?: string;
+  /** Shown when nothing matches what was typed. */
+  noMatchText?: string;
 }
 
-export function CustomSelect({ value, options, onChange, placeholder = 'Chooseâ€¦', className = '', compact = false, id, 'aria-label': ariaLabel, 'aria-labelledby': ariaLabelledBy, disabled = false }: CustomSelectProps) {
+/** Touch screens keep the keyboard down until the search box is tapped. */
+function finePointer(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches;
+}
+
+export function CustomSelect({ value, options, onChange, placeholder = 'Chooseâ€¦', className = '', compact = false, id, 'aria-label': ariaLabel, 'aria-labelledby': ariaLabelledBy, disabled = false, searchable = false, searchOptions, searchPlaceholder = 'Searchâ€¦', noMatchText = 'Nothing matches' }: CustomSelectProps) {
   const [open, setOpenState] = useState(false);
   const [active, setActive] = useState(-1);
+  const [query, setQuery] = useState('');
+  const search = !compact && searchable;
+  // What the open list shows: every option, or what matches the search.
+  const shown = search && query.trim() ? filterOptions(searchOptions ?? options, query) : options;
   const listId = useId();
   const optionId = (index: number) => `${listId}-opt-${index}`;
-  const setOpen = (next: boolean) => {
+  const setOpen = (next: boolean, seed = '') => {
     setOpenState(next);
-    if (next) setActive(Math.max(0, options.findIndex((o) => o.value === value)));
+    if (!next) return;
+    setQuery(seed);
+    setActive(seed ? 0 : Math.max(0, options.findIndex((o) => o.value === value)));
+  };
+  const changeQuery = (next: string) => {
+    setQuery(next);
+    setActive(next.trim() ? 0 : Math.max(0, options.findIndex((o) => o.value === value)));
   };
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   // Portal-positioned menu coords so the dropdown escapes parent stacking
   // contexts and overflow-hidden panels.
   const [menuRect, setMenuRect] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null);
@@ -60,7 +84,7 @@ export function CustomSelect({ value, options, onChange, placeholder = 'Chooseâ€
         top: r.bottom + 4,
         left: r.left,
         width: r.width,
-        maxHeight: Math.max(120, Math.min(320, window.innerHeight - r.bottom - 12)),
+        maxHeight: search ? Math.max(200, Math.min(380, window.innerHeight - r.bottom - 12)) : Math.max(120, Math.min(320, window.innerHeight - r.bottom - 12)),
       });
     };
     update();
@@ -70,7 +94,16 @@ export function CustomSelect({ value, options, onChange, placeholder = 'Chooseâ€
       window.removeEventListener('scroll', update, true);
       window.removeEventListener('resize', update);
     };
-  }, [present]);
+  }, [present, search]);
+
+  // With a mouse or keyboard, typing goes straight into the search box.
+  const menuReady = !!menuRect;
+  const typedFirst = useRef(false);
+  useEffect(() => {
+    if (!search || !open || !menuReady) return;
+    if (typedFirst.current || finePointer()) searchRef.current?.focus({ preventScroll: true });
+    typedFirst.current = false;
+  }, [search, open, menuReady]);
 
   // Close on click outside (allow clicks inside the portaled menu too).
   useEffect(() => {
@@ -96,7 +129,7 @@ export function CustomSelect({ value, options, onChange, placeholder = 'Chooseâ€
   }, [open, active]);
 
   const choose = (index: number) => {
-    const option = options[index];
+    const option = shown[index];
     if (!option) return;
     onChange(option.value);
     setOpenState(false);
@@ -107,7 +140,14 @@ export function CustomSelect({ value, options, onChange, placeholder = 'Chooseâ€
   // aria-activedescendant points at the highlighted option.
   const onTriggerKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return;
-    const last = options.length - 1;
+    const last = shown.length - 1;
+    // A letter or number starts a search (Space still opens the list).
+    if (search && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      typedFirst.current = true;
+      if (open) { changeQuery(query + e.key); searchRef.current?.focus({ preventScroll: true }); } else setOpen(true, e.key);
+      return;
+    }
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault();
@@ -150,6 +190,46 @@ export function CustomSelect({ value, options, onChange, placeholder = 'Chooseâ€
     onKeyDown: onTriggerKeyDown,
   };
 
+  // Keys in the search box move through the list and pick, like the trigger.
+  const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const last = shown.length - 1;
+    switch (e.key) {
+      case 'ArrowDown':
+        e.preventDefault();
+        setActive((i) => Math.min(last, i + 1));
+        break;
+      case 'ArrowUp':
+        e.preventDefault();
+        setActive((i) => Math.max(0, i - 1));
+        break;
+      case 'PageDown':
+        e.preventDefault();
+        setActive((i) => Math.min(last, i + 8));
+        break;
+      case 'PageUp':
+        e.preventDefault();
+        setActive((i) => Math.max(0, i - 8));
+        break;
+      case 'Enter':
+        e.preventDefault();
+        if (active >= 0 && active <= last) choose(active);
+        break;
+      case 'Escape':
+        e.preventDefault();
+        e.stopPropagation();
+        if (query) { changeQuery(''); break; }
+        setOpenState(false);
+        triggerRef.current?.focus();
+        break;
+      case 'Tab':
+        // The list sits at the end of the page, so go back to the trigger.
+        e.preventDefault();
+        setOpenState(false);
+        triggerRef.current?.focus();
+        break;
+    }
+  };
+
   // Render the dropdown menu into document.body so it isn't clipped by
   // parent stacking contexts and overflow-hidden panels.
   const renderPortalMenu = (content: React.ReactNode, minWidth?: number) => {
@@ -166,7 +246,7 @@ export function CustomSelect({ value, options, onChange, placeholder = 'Chooseâ€
           zIndex: 1000,
         }}
       >
-        <div style={{ maxHeight: menuRect.maxHeight }} data-state={menuState} className="pop-layer overflow-y-auto rounded-lg">
+        <div style={{ maxHeight: menuRect.maxHeight }} data-state={menuState} className={`pop-layer rounded-lg ${search ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'}`}>
           {content}
         </div>
       </div>,
@@ -215,9 +295,7 @@ export function CustomSelect({ value, options, onChange, placeholder = 'Chooseâ€
     );
   }
 
-  const fullMenu = (
-    <div id={listId} role="listbox" aria-label={ariaLabel} aria-labelledby={ariaLabelledBy} className="py-1 bg-zinc-900 rounded-lg shadow-xl shadow-black/50 overflow-hidden">
-      {options.map((option, index) => (
+  const optionRows = shown.map((option, index) => (
         <div
           key={option.value}
           id={optionId(index)}
@@ -241,7 +319,50 @@ export function CustomSelect({ value, options, onChange, placeholder = 'Chooseâ€
           </div>
           {option.value === value && <Check className="w-4 h-4 text-amber-400 flex-shrink-0" />}
         </div>
-      ))}
+      ));
+
+  const fullMenu = search ? (
+    <div className="flex min-h-0 flex-col bg-zinc-900 rounded-lg shadow-xl shadow-black/50 overflow-hidden">
+      <div className="relative shrink-0 border-b border-zinc-800 p-2">
+        <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
+        <input
+          ref={searchRef}
+          type="text"
+          value={query}
+          onChange={(e) => changeQuery(e.target.value)}
+          onKeyDown={onSearchKeyDown}
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={active >= 0 && active < shown.length ? optionId(active) : undefined}
+          aria-label={searchPlaceholder}
+          placeholder={searchPlaceholder}
+          autoComplete="off"
+          spellCheck={false}
+          enterKeyHint="go"
+          className={`field field-sm w-full pl-8 ${query ? 'pr-8' : ''}`}
+        />
+        {query && (
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => { changeQuery(''); searchRef.current?.focus({ preventScroll: true }); }}
+            aria-label="Clear search"
+            className="absolute right-3 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded text-zinc-400 hover:text-zinc-100"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      <div id={listId} role="listbox" aria-label={ariaLabel} aria-labelledby={ariaLabelledBy} className="min-h-0 flex-1 overflow-y-auto py-1">
+        {optionRows}
+        {shown.length === 0 && <p role="status" className="px-3 py-2 text-sm text-zinc-400">{noMatchText}</p>}
+      </div>
+    </div>
+  ) : (
+    <div id={listId} role="listbox" aria-label={ariaLabel} aria-labelledby={ariaLabelledBy} className="py-1 bg-zinc-900 rounded-lg shadow-xl shadow-black/50 overflow-hidden">
+      {optionRows}
     </div>
   );
 
