@@ -16,6 +16,10 @@ export const formats = pgTable("formats", {
   horizontalGapThermal: real("horizontal_gap_thermal"),
   sideMarginThermal: real("side_margin_thermal"),
   labelGap: real("label_gap"),
+  // Exact-picture designs only: move the printed artwork on this size, inches
+  // (+right, +down). Null = no move. Added by scripts/print-shift/schema.sql.
+  printShiftX: real("print_shift_x"),
+  printShiftY: real("print_shift_y"),
   sheetWidth: real("sheet_width"),
   sheetHeight: real("sheet_height"),
   columns: integer("columns"),

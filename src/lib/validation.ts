@@ -2,6 +2,7 @@ import { validateRunImages, type RunImageSelections } from './runImages';
 import type { LabelTemplate, LabelFormat, Run, RunPreset, GlobalElement } from './types';
 import type { LayoutOverride } from './runLayout';
 import { body, OfficeError } from './office/http';
+import { PRINT_SHIFT_MAX_IN } from './thermal/geometry';
 export { OfficeError };
 type Data = Record<string, unknown>;
 function invalid(field: string): never { throw new OfficeError(`Invalid ${field}`, 400); }
@@ -95,7 +96,7 @@ function elements(value: unknown, designPictures = false) {
 }
 const fields = {
   template: ['name','description','formatId','elements','thermalRenderMode','archivedAt','expectedUpdatedAt'],
-  format: ['name','description','type','shape','width','height','dpi','labelsAcross','linerWidth','horizontalGapThermal','sideMarginThermal','labelGap','sheetWidth','sheetHeight','columns','rows','labelsPerSheet','topMargin','sideMargin','horizontalGap','verticalGap'],
+  format: ['name','description','type','shape','width','height','dpi','labelsAcross','linerWidth','horizontalGapThermal','sideMarginThermal','labelGap','printShiftX','printShiftY','sheetWidth','sheetHeight','columns','rows','labelsPerSheet','topMargin','sideMargin','horizontalGap','verticalGap'],
   run: ['imageSelections','leaveOff','layoutOverride','name','templateId','presetId','staticValues','fieldMappings','dataSource','sourceData','mappedField','status','totalLabels','printedCount','notes','completedAt','pinnedAt','pinned','progressOnly','resetProgress','expectedPrintedCount'],
   preset: ['name','templateId','staticDefaults','fieldMappings','mappedField','csvColumn','touch'],
   global: ['name','description','elements'],
@@ -159,6 +160,7 @@ export function validate(data: Data, entity: Entity, create = false): Data {
     if (data.shape != null && !['rectangle','circle'].includes(String(data.shape))) invalid('label shape');
     for (const k of ['width','height','sheetWidth','sheetHeight','linerWidth']) if (data[k]!==undefined && (data[k]!==null || k==='width' || k==='height')) number(data[k],k,0.01,100);
     for (const k of ['horizontalGapThermal','sideMarginThermal','labelGap','topMargin','sideMargin','horizontalGap','verticalGap']) if(data[k]!=null) number(data[k],k,0,100);
+    for (const k of ['printShiftX','printShiftY']) if(data[k]!=null) number(data[k],k,-PRINT_SHIFT_MAX_IN,PRINT_SHIFT_MAX_IN);
     for (const k of ['labelsAcross','columns','rows','labelsPerSheet']) if(data[k]!=null) number(data[k],k,1,10000,true);
     if (data.dpi!=null && ![152,203,300,600].includes(Number(data.dpi))) invalid('DPI');
   }

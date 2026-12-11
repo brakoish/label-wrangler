@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { curveSpanDegrees, type LabelFormat, type LabelTemplate, type TemplateElement, type TextElement } from '../types';
-import { thermalRenderGeometry } from './geometry';
+import { printShiftDots, thermalRenderGeometry } from './geometry';
 import { BITMAP_VERSION, bitmapZpl, packMonochrome, rasterSize, resolveThermalContent, unpackMonochrome, type FeedValues } from './bitmap';
 
 const hash = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
@@ -266,6 +266,20 @@ async function elementArtwork(e: TemplateElement, values: Record<string, string>
 
 // Request-scoped reuse of identical element artwork across variable-data feeds.
 // Never retain a run's values globally; cap both entry count and PNG bytes.
+/** Move a white-backed RGBA raster by (dx, dy) dots; what leaves the edge is dropped. */
+function shiftRgba(src: Buffer, width: number, height: number, dx: number, dy: number) {
+  const out = Buffer.alloc(src.length, 255);
+  const w = width - Math.abs(dx);
+  if (w <= 0 || Math.abs(dy) >= height) return out;
+  for (let y = 0; y < height; y++) {
+    const sy = y - dy;
+    if (sy < 0 || sy >= height) continue;
+    const sx = Math.max(0, -dx), tx = Math.max(0, dx);
+    src.copy(out, (y * width + tx) * 4, (sy * width + sx) * 4, (sy * width + sx + w) * 4);
+  }
+  return out;
+}
+
 export function createBitmapRenderer() {
   const artwork = new Map<string, Artwork | null>();
   return (template: LabelTemplate, format: LabelFormat, values: FeedValues = {}, editing = false) =>
@@ -276,7 +290,12 @@ export async function renderThermalBitmap(template: LabelTemplate, format: Label
   const geo = validateBitmapDesign(template, format), across = format.labelsAcross || 1, dpi = format.dpi || 203;
   const lanes = Array.isArray(fieldValues) ? Array.from({ length: across }, (_, i) => fieldValues[i] ?? null) : Array.from({ length: across }, () => fieldValues);
   for (const lane of lanes) if (lane != null && (typeof lane !== 'object' || Array.isArray(lane) || Object.values(lane).some(v => typeof v !== 'string' || v.length > 8192))) throw new Error('Invalid resolved values');
-  const inputDigest = hash(JSON.stringify({ version: BITMAP_VERSION, engine: sharp.versions, platform: process.platform, arch: process.arch, fonts: await fontsDigest(), elements: template.elements, format, lanes }));
+  // A print move applies to printing, not to the designer's drawing. Sizes
+  // without one hash exactly as before the setting existed.
+  const shift = editing ? { dx: 0, dy: 0 } : printShiftDots(format);
+  const { printShiftX: _sx, printShiftY: _sy, ...digestFormat } = format;
+  void _sx; void _sy;
+  const inputDigest = hash(JSON.stringify({ version: BITMAP_VERSION, engine: sharp.versions, platform: process.platform, arch: process.arch, fonts: await fontsDigest(), elements: template.elements, format: digestFormat, lanes, ...(shift.dx || shift.dy ? { printShift: [shift.dx, shift.dy] } : {}) }));
   const feedLayers: sharp.OverlayOptions[] = [];
   const qrInkBounds: Record<string, { x: number; y: number; width: number; height: number }> = {};
   const qrBounds: Record<string, { x: number; y: number; width: number; height: number }> = {};
@@ -355,7 +374,8 @@ export async function renderThermalBitmap(template: LabelTemplate, format: Label
     const label = await sharp({ create: { width: geo.labelWDots, height: geo.heightDots, channels: 4, background: 'white' } }).composite(layers).png().toBuffer();
     feedLayers.push({ input: label, left: geo.effectiveSideMDots + laneIndex * (geo.labelWDots + Math.round((format.horizontalGapThermal || 0) * dpi)), top: 0 });
   }
-  const rgba = await sharp({ create: { width: geo.linerDots, height: geo.heightDots, channels: 4, background: 'white' } }).composite(feedLayers).raw().toBuffer();
+  let rgba = await sharp({ create: { width: geo.linerDots, height: geo.heightDots, channels: 4, background: 'white' } }).composite(feedLayers).raw().toBuffer();
+  if (shift.dx || shift.dy) rgba = shiftRgba(rgba, geo.linerDots, geo.heightDots, shift.dx, shift.dy);
   const packed = packMonochrome(rgba, geo.linerDots, geo.heightDots), pixelDigest = hash(packed);
   const pixels = unpackMonochrome(packed, geo.linerDots, geo.heightDots);
   const png = await sharp(Buffer.from(pixels), { raw: { width: geo.linerDots, height: geo.heightDots, channels: 4 } }).png().toBuffer();

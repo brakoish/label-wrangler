@@ -28,3 +28,21 @@ export function thermalRenderGeometry(format: Pick<LabelFormat, 'width' | 'heigh
     dpmm: Math.round((format.dpi || 203) / 25.4),
   };
 }
+
+/** Largest print move a label size may set, either way, in inches. */
+export const PRINT_SHIFT_MAX_IN = 0.2;
+
+/**
+ * How far to move the printed artwork on this size, in printer dots
+ * (+x right, +y down). Lets one roll be lined up with its die cut without
+ * changing any printer setting, so other sizes and printers are untouched.
+ */
+export function printShiftDots(format: { dpi?: number; printShiftX?: number | null; printShiftY?: number | null }) {
+  const dpi = format.dpi || 203;
+  const dots = (v: number | null | undefined) => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return 0;
+    const clamped = Math.max(-PRINT_SHIFT_MAX_IN, Math.min(PRINT_SHIFT_MAX_IN, v));
+    return Math.round(clamped * dpi) || 0;
+  };
+  return { dx: dots(format.printShiftX), dy: dots(format.printShiftY) };
+}

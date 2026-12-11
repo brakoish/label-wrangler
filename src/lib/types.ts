@@ -25,6 +25,8 @@ export interface LabelFormat {
   horizontalGapThermal?: number; // Gap between labels across (inches)
   sideMarginThermal?: number; // Margin from liner edge to first label (inches)
   labelGap?: number;          // Vertical gap between labels on roll (inches)
+  printShiftX?: number | null; // Move printed artwork right (+) / left (-), inches. Exact-picture designs.
+  printShiftY?: number | null; // Move printed artwork down (+) / up (-), inches. Exact-picture designs.
 
   // For sheet labels
   sheetWidth?: number;        // e.g., 8.5

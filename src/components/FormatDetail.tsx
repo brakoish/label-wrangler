@@ -8,6 +8,7 @@ import { Menu } from '@/components/ui/Menu';
 import { Check, X } from 'lucide-react';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { SizeInput } from '@/components/SizeInput';
+import { PRINT_SHIFT_MAX_IN } from '@/lib/thermal/geometry';
 import { SegmentedIndicator } from '@/components/ui/Segmented';
 
 interface FormatDetailProps {
@@ -240,6 +241,20 @@ export function FormatDetail({ format, onDelete, onUpdate }: FormatDetailProps) 
                     <span className="text-zinc-100 font-medium">{format.linerWidth ? `${format.linerWidth}"` : 'Auto'}</span>
                   )}
                 </DetailRow>
+                <DetailRow label="Move print right" hint="Lines the print up with the die cut on this size. Use a minus number to move it left. Exact-picture designs only." editing={editing}>
+                  {editing ? (
+                    <ShiftNum what="Move print right" value={d('printShiftX') as number || 0} onChange={(v) => setD('printShiftX', v || null)} />
+                  ) : (
+                    <span className="text-zinc-100 font-medium">{shiftText(format.printShiftX)}</span>
+                  )}
+                </DetailRow>
+                <DetailRow label="Move print down" hint="Use a minus number to move it up. Only this size moves; printer settings stay as they are." editing={editing}>
+                  {editing ? (
+                    <ShiftNum what="Move print down" value={d('printShiftY') as number || 0} onChange={(v) => setD('printShiftY', v || null)} />
+                  ) : (
+                    <span className="text-zinc-100 font-medium">{shiftText(format.printShiftY)}</span>
+                  )}
+                </DetailRow>
               </div>
             </div>
 
@@ -354,6 +369,19 @@ function EditNum({ value, onChange, emptyLabel, what }: { value: number; onChang
       <span className="pt-2 text-zinc-400">&quot;</span>
     </div>
   );
+}
+
+function ShiftNum({ value, onChange, what }: { value: number; onChange: (v: number) => void; what: string }) {
+  return (
+    <div className="flex items-start gap-1">
+      <SizeInput what={what} min={-PRINT_SHIFT_MAX_IN} max={PRINT_SHIFT_MAX_IN} value={value} onChange={onChange} emptyLabel="None" className="field w-24 text-right" />
+      <span className="pt-2 text-zinc-400">&quot;</span>
+    </div>
+  );
+}
+
+function shiftText(v: number | null | undefined) {
+  return typeof v === 'number' && v !== 0 ? `${v}"` : 'None';
 }
 
 // SVG roll preview — shows labels across the roll width with 2 rows for vertical gap

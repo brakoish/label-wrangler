@@ -141,5 +141,24 @@ assert.equal(bitmapTextOverlaps([wrapTop(300), lotSide], round).length, 1);
   const straight = await renderThermalBitmap(design([centre]), round, {});
   const none = await renderThermalBitmap(design([{ ...centre, curve: 'none' }]), round, {});
   assert.equal(none.pixelDigest, straight.pixelDigest);
+  // Print move: sizes without one (missing or null) hash and print exactly as
+  // before; a move shifts the printed ink, never the designer's drawing.
+  const plain = await renderThermalBitmap(design([centre]), round, {});
+  const nulls = await renderThermalBitmap(design([centre]), { ...round, printShiftX: null, printShiftY: null }, {});
+  const zeros = await renderThermalBitmap(design([centre]), { ...round, printShiftX: 0, printShiftY: 0 }, {});
+  for (const r of [nulls, zeros]) { assert.equal(r.inputDigest, plain.inputDigest); assert.equal(r.pixelDigest, plain.pixelDigest); assert.equal(r.zpl, plain.zpl); }
+  const moved = await renderThermalBitmap(design([centre]), { ...round, printShiftX: 0.05, printShiftY: -0.05 }, {});
+  const a = inkOf(plain), b = inkOf(moved);
+  const minX = (d) => Math.min(...d.map(([x]) => x)), minY = (d) => Math.min(...d.map(([, y]) => y));
+  assert.equal(minX(b) - minX(a), 10, 'moves right 0.05" (10 dots)');
+  assert.equal(minY(b) - minY(a), -10, 'moves up 0.05" (10 dots)');
+  assert.equal(b.length, a.length, 'nothing near the middle is lost');
+  assert.notEqual(moved.inputDigest, plain.inputDigest);
+  assert.ok(decodeBitmapZpl(moved.zpl), 'moved print is still a valid bitmap job');
+  const movedDraft = await renderThermalBitmap(design([centre]), { ...round, printShiftX: 0.05, printShiftY: -0.05 }, {}, true);
+  const plainDraft = await renderThermalBitmap(design([centre]), round, {}, true);
+  assert.equal(movedDraft.pixelDigest, plainDraft.pixelDigest, 'designer drawing does not move');
+  assert.doesNotThrow(() => validate({ printShiftX: -0.06, printShiftY: null }, 'format'));
+  assert.throws(() => validate({ printShiftY: 0.5 }, 'format'), /printShiftY/);
   console.log('PASS round labels');
 })().catch((error) => { console.error(error); process.exit(1); });
