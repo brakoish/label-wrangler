@@ -53,6 +53,7 @@ for(const file of [
  'scripts/thermal/test-designer.cjs',
  'scripts/thermal/test-dotted-lines.cjs',
  'scripts/test-lab-potency.cjs',
+ 'scripts/test-whole-unit-serving.cjs',
  'scripts/test-nabis-details-missing.cjs',
  'scripts/thermal/test-conversion-fit.cjs',
 ]) {

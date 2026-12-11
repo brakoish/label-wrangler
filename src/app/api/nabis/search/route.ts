@@ -60,6 +60,14 @@ type ManifestPackage = {
   servingsPerPackage?: number | string | null;
   /** Metrc's product category name ("Infused Edible - Each"), from the Manifest database only. */
   category?: string | null;
+  /** Metrc's category name and type ("Concentrate"), as Manifest's label data sends them. */
+  productCategory?: string | null;
+  productCategoryType?: string | null;
+  /** The Metrc item's weight per unit ("2", "Grams"): netWeight from Manifest's label data, unitWeight from its database. */
+  netWeight?: number | string | null;
+  netWeightUnit?: string | null;
+  unitWeight?: number | string | null;
+  unitWeightUnit?: string | null;
   units?: ManifestLabelUnit[] | null;
 };
 
@@ -230,6 +238,33 @@ function servingSizeFallback(unitOfMeasure: string, isEdibleMgPackage: boolean):
   return /^each(?:es)?$/i.test(unitOfMeasure) ? '1 Each' : '1 serving';
 }
 
+/** The item's weight per unit in grams, or '' when Metrc gives none (or another unit). */
+function unitWeightGrams(pkg: ManifestPackage): string {
+  const amount = pkg.netWeight ?? pkg.unitWeight;
+  const unit = cleanText(pkg.netWeightUnit ?? pkg.unitWeightUnit).toLowerCase();
+  if (!hasPositiveNumber(amount)) return '';
+  if (/^(g|gram|grams)$/.test(unit)) return cleanValue(amount);
+  if (/^(mg|milligram|milligrams)$/.test(unit)) return String(Number(cleanValue(amount)) / 1000);
+  return '';
+}
+
+/**
+ * THC mg per serving for a concentrate sold by the each (a 2g rosin jar),
+ * where neither Manifest nor Metrc's lab results give one: the whole unit is
+ * the serving, so it is the COA's own sum, Total THC % w/w x 10 x grams
+ * (65.544 % of 2 g is 1310.88 mg). Uses the unrounded percent. Edibles and
+ * anything with a serving size or dose count never get here.
+ */
+function wholeUnitServingMg(pkg: ManifestPackage, percent: unknown): string {
+  if (!hasPositiveNumber(percent)) return '';
+  if (!/^each(?:es)?$/i.test(cleanText(pkg.unitOfMeasure))) return '';
+  const kind = `${cleanText(pkg.productCategoryType)} ${cleanText(pkg.productCategory)} ${cleanText(pkg.category)}`;
+  if (!/concentrate|extract/i.test(kind)) return '';
+  const grams = unitWeightGrams(pkg);
+  if (!grams) return '';
+  return multiplyDecimalValue(percent, Number(grams) * 10);
+}
+
 function normalizePackage(pkg: ManifestPackage) {
   const tag = cleanText(pkg.packageTag) || cleanText(pkg.label);
   const itemName = cleanText(pkg.itemName) || cleanText(pkg.productName);
@@ -264,7 +299,8 @@ function normalizePackage(pkg: ManifestPackage) {
   const thcMgServing =
     explicitThcMgServing ||
     divideDecimalValue(explicitThcMgPackage || declaredThcMgPackage, servingCount) ||
-    declaredThcMgPackage;
+    declaredThcMgPackage ||
+    (!servingCount && !cleanText(servingSize) ? wholeUnitServingMg(pkg, pkg.thcPercent) : '');
   const thcMgPackage =
     explicitThcMgPackage ||
     multiplyDecimalValue(thcMgServing, servingCount) ||
@@ -811,7 +847,10 @@ async function searchManifestDatabase(search: string) {
       mp.coa_document_id AS "coaDocumentId",
       mi.serving_size AS "servingSize",
       mi.number_of_doses AS "numberOfDoses",
-      mi.product_category_name AS "category"
+      mi.product_category_name AS "category",
+      mi.product_category_type AS "productCategoryType",
+      mi.unit_weight AS "unitWeight",
+      mi.unit_weight_unit_of_measure AS "unitWeightUnit"
     FROM metrc_packages mp
     LEFT JOIN metrc_items mi
       ON mp.product_id = mi.metrc_item_id
