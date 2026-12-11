@@ -38,17 +38,27 @@ export function unpackMonochrome(packed: Uint8Array, width: number, height: numb
   return rgba;
 }
 
-export function bitmapZpl(packed: Uint8Array, width: number, height: number, inputDigest: string, pixelDigest: string) {
+/** Printer label-top move a job may carry, in dots (Zebra ^LT accepts -120 to 120). */
+export const MAX_TOP_MOVE_DOTS = 120;
+
+export function bitmapZpl(packed: Uint8Array, width: number, height: number, inputDigest: string, pixelDigest: string, topMoveDots = 0) {
   if (packed.length !== rasterSize(width, height) || !/^[a-f0-9]{64}$/.test(inputDigest) || !/^[a-f0-9]{64}$/.test(pixelDigest)) throw new Error('Invalid bitmap result');
+  if (!Number.isInteger(topMoveDots) || Math.abs(topMoveDots) > MAX_TOP_MOVE_DOTS) throw new Error('Invalid print move');
   const stride = Math.ceil(width / 8), rows = Math.floor(99999 / stride);
   const commands = ['^XA', `^FXLWBITMAP1:${inputDigest}:${pixelDigest}^FS`, '^PON^PMN^LRN', `^PW${width}`, `^LL${height}`];
   // Local calibration offsets remain printer settings. Office adds its own resets.
+  // A size's up/down print move uses the printer's label top, so ink can land
+  // above where the printer would start; the picture itself never moves (a
+  // moved picture loses its top rows). The top goes back to 0 afterwards.
+  if (topMoveDots) commands.push(`^LT${topMoveDots}`);
   for (let y = 0; y < height; y += rows) {
     const bytes = packed.subarray(y * stride, Math.min(height, y + rows) * stride);
     const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
     commands.push(`^FO0,${y}^GFA,${bytes.length},${bytes.length},${stride},${hex}^FS`);
   }
-  return commands.concat('^PQ1', '^XZ').join('\n');
+  commands.push('^PQ1', '^XZ');
+  if (topMoveDots) commands.push('^XA', '^LT0', '^XZ');
+  return commands.join('\n');
 }
 
 // Only our tagged bitmap documents take this path. Legacy ZPL still uses WASM.

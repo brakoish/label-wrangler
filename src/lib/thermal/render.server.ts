@@ -295,7 +295,7 @@ export async function renderThermalBitmap(template: LabelTemplate, format: Label
   const shift = editing ? { dx: 0, dy: 0 } : printShiftDots(format);
   const { printShiftX: _sx, printShiftY: _sy, ...digestFormat } = format;
   void _sx; void _sy;
-  const inputDigest = hash(JSON.stringify({ version: BITMAP_VERSION, engine: sharp.versions, platform: process.platform, arch: process.arch, fonts: await fontsDigest(), elements: template.elements, format: digestFormat, lanes, ...(shift.dx || shift.dy ? { printShift: [shift.dx, shift.dy] } : {}) }));
+  const inputDigest = hash(JSON.stringify({ version: BITMAP_VERSION, engine: sharp.versions, platform: process.platform, arch: process.arch, fonts: await fontsDigest(), elements: template.elements, format: digestFormat, lanes, ...(shift.dx || shift.dy ? { printMove: { pictureX: shift.dx, labelTop: shift.dy } } : {}) }));
   const feedLayers: sharp.OverlayOptions[] = [];
   const qrInkBounds: Record<string, { x: number; y: number; width: number; height: number }> = {};
   const qrBounds: Record<string, { x: number; y: number; width: number; height: number }> = {};
@@ -375,11 +375,12 @@ export async function renderThermalBitmap(template: LabelTemplate, format: Label
     feedLayers.push({ input: label, left: geo.effectiveSideMDots + laneIndex * (geo.labelWDots + Math.round((format.horizontalGapThermal || 0) * dpi)), top: 0 });
   }
   let rgba = await sharp({ create: { width: geo.linerDots, height: geo.heightDots, channels: 4, background: 'white' } }).composite(feedLayers).raw().toBuffer();
-  if (shift.dx || shift.dy) rgba = shiftRgba(rgba, geo.linerDots, geo.heightDots, shift.dx, shift.dy);
+  // Up/down goes to the printer's label top (see bitmapZpl); only left/right moves the picture.
+  if (shift.dx) rgba = shiftRgba(rgba, geo.linerDots, geo.heightDots, shift.dx, 0);
   const packed = packMonochrome(rgba, geo.linerDots, geo.heightDots), pixelDigest = hash(packed);
   const pixels = unpackMonochrome(packed, geo.linerDots, geo.heightDots);
   const png = await sharp(Buffer.from(pixels), { raw: { width: geo.linerDots, height: geo.heightDots, channels: 4 } }).png().toBuffer();
-  return { version: BITMAP_VERSION, width: geo.linerDots, height: geo.heightDots, inputDigest, pixelDigest, packed: editing ? '' : Buffer.from(packed).toString('base64'), warnings, advisories, qrBounds, qrInkBounds, editorLayers, proof: `data:image/png;base64,${png.toString('base64')}`, zpl: editing ? '' : bitmapZpl(packed, geo.linerDots, geo.heightDots, inputDigest, pixelDigest) };
+  return { version: BITMAP_VERSION, width: geo.linerDots, height: geo.heightDots, inputDigest, pixelDigest, packed: editing ? '' : Buffer.from(packed).toString('base64'), warnings, advisories, qrBounds, qrInkBounds, editorLayers, proof: `data:image/png;base64,${png.toString('base64')}`, zpl: editing ? '' : bitmapZpl(packed, geo.linerDots, geo.heightDots, inputDigest, pixelDigest, shift.dy) };
 }
 
 // Conversion-only measurement: bake the measured size, never enable ongoing Auto-fit.

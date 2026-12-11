@@ -150,11 +150,29 @@ assert.equal(bitmapTextOverlaps([wrapTop(300), lotSide], round).length, 1);
   const moved = await renderThermalBitmap(design([centre]), { ...round, printShiftX: 0.05, printShiftY: -0.05 }, {});
   const a = inkOf(plain), b = inkOf(moved);
   const minX = (d) => Math.min(...d.map(([x]) => x)), minY = (d) => Math.min(...d.map(([, y]) => y));
-  assert.equal(minX(b) - minX(a), 10, 'moves right 0.05" (10 dots)');
-  assert.equal(minY(b) - minY(a), -10, 'moves up 0.05" (10 dots)');
+  assert.equal(minX(b) - minX(a), 10, 'picture moves right 0.05" (10 dots)');
+  assert.equal(minY(b), minY(a), 'up/down never moves the picture, so its top is never cut');
   assert.equal(b.length, a.length, 'nothing near the middle is lost');
   assert.notEqual(moved.inputDigest, plain.inputDigest);
   assert.ok(decodeBitmapZpl(moved.zpl), 'moved print is still a valid bitmap job');
+  // Up/down rides on the printer's label top for this job, then goes back to 0.
+  assert.match(moved.zpl, /\^LRN\n\^PW\d+\n\^LL\d+\n\^LT-10\n\^FO0,0/);
+  assert.ok(moved.zpl.endsWith('^PQ1\n^XZ\n^XA\n^LT0\n^XZ'), 'top reset after the label');
+  assert.equal((moved.zpl.match(/\^FXLWBITMAP1:/g) || []).length, 1, 'still one picture proof per feed');
+  assert.ok(!/\^LT/.test(plain.zpl), 'sizes without a move send no top change');
+  const sideOnly = await renderThermalBitmap(design([centre]), { ...round, printShiftX: 0.05 }, {});
+  assert.ok(!/\^LT/.test(sideOnly.zpl), 'a left/right move alone sends no top change');
+  // Office feeds put ^LT0 first; the size's own move comes after it, so it wins.
+  const office = moved.zpl.replace('^XA', '^XA\n^PON\n^LH0,0\n^LT0\n^LS0\n^PQ1');
+  assert.ok(office.indexOf('^LT-10') > office.indexOf('^LT0'));
+  assert.ok(decodeBitmapZpl(office));
+  // The deepest allowed move (0.2") stays inside the printer's range.
+  const deepest = await renderThermalBitmap(design([centre]), { ...round, printShiftY: -0.2 }, {});
+  assert.match(deepest.zpl, /\^LT-41\n/);
+  // Will's -0.1: the picture keeps every dot it has without a move.
+  const tenth = await renderThermalBitmap(design([centre]), { ...round, printShiftY: -0.1 }, {});
+  assert.equal(tenth.pixelDigest, plain.pixelDigest);
+  assert.match(tenth.zpl, /\^LT-20\n/);
   const movedDraft = await renderThermalBitmap(design([centre]), { ...round, printShiftX: 0.05, printShiftY: -0.05 }, {}, true);
   const plainDraft = await renderThermalBitmap(design([centre]), round, {}, true);
   assert.equal(movedDraft.pixelDigest, plainDraft.pixelDigest, 'designer drawing does not move');
