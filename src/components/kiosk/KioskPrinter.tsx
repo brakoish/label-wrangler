@@ -12,7 +12,7 @@ import type { Run } from '@/lib/types';
 import { KioskPreview } from './KioskPreview';
 
 /**
- * One kiosk print, start to finish: a test of the first 12 labels, the
+ * One kiosk print, start to finish: an optional test of the first 3 labels, the
  * question "Do these look right?", then the rest. Every send goes through the
  * office printer's own endpoint (POST /api/office/jobs) with a key saved on
  * this device first, exactly like the run page, so a lost answer is sent
@@ -60,7 +60,7 @@ export interface KioskPrintJob {
   /** 'first': the print made at the kiosk. 'reprint': labels 1..count of a run printed again. */
   mode: 'first' | 'reprint';
   count: number;
-  /** For a first print: where its 12-label check stands on the server. */
+  testCount?: number;
   stage?: 'test' | 'approved' | 'stopped';
   title: string;
   designName: string;
@@ -132,14 +132,14 @@ export function KioskPrinter({ job, onFinished }: { job: KioskPrintJob; onFinish
   useEffect(() => {
     if (flowRef.current || !run || !format || !office.everLoaded || !cap) return;
     const saved = readSaved(storageKey);
-    const testTo = kioskTestCount(count, across);
+    const testTo = job.testCount ?? kioskTestCount(count, across);
     if (saved) { setFlow(saved); return; }
-    if (mode === 'first') {
-      setFlow(rebuildKioskFlow({ total: count, testTo, stage: job.stage ?? 'test', requests: office.requests, cap, across }));
+    if (mode === 'first' || !testTo) {
+      setFlow(rebuildKioskFlow({ total: count, testTo, stage: testTo ? job.stage ?? 'test' : 'approved', requests: mode === 'first' ? office.requests : [], cap, across }));
     } else {
       setFlow({ total: count, testTo, testIds: [], restIds: [], restPlan: [], approved: false, stopped: false });
     }
-  }, [run, format, office.everLoaded, office.requests, storageKey, count, across, mode, job.stage, cap, setFlow]);
+  }, [run, format, office.everLoaded, office.requests, storageKey, count, across, mode, job.stage, job.testCount, cap, setFlow]);
 
   const jobs = office.jobs;
   const phase = flow ? kioskPhase(flow, jobs) : null;
@@ -311,8 +311,8 @@ export function KioskPrinter({ job, onFinished }: { job: KioskPrintJob; onFinish
 
   const rest = flow.total - flow.testTo;
   const testWords = flow.total <= flow.testTo ? `all ${labels(flow.total)}` : `the first ${labels(flow.testTo)}`;
-  const steps = flow.total > flow.testTo ? ['Test print', 'Check it', 'Print the rest'] : ['Print', 'Check it'];
-  const stepAt = phase === 'review' ? 1 : ['send-rest', 'rest-waiting', 'rest-printing', 'done'].includes(phase) ? 2 : 0;
+  const steps = !flow.testTo ? ['Print'] : flow.total > flow.testTo ? ['Test print', 'Check it', 'Print the rest'] : ['Print', 'Check it'];
+  const stepAt = !flow.testTo ? 0 : phase === 'review' ? 1 : ['send-rest', 'rest-waiting', 'rest-printing', 'done'].includes(phase) ? 2 : 0;
 
   return (
     <div className="space-y-5">

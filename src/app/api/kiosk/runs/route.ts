@@ -1,3 +1,7 @@
+import { retailHistory } from '@/lib/kiosk/history.server';
+import { manifestBrands } from '@/lib/kiosk/brands.server';
+import { gaps, inspectLabel, matchesBrand, orderUnits, prepareRows, type Packaging } from '@/lib/kiosk/packaging';
+import { cleanCategories } from '@/lib/kiosk/plan';
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { body, json, browserFailure, OfficeError } from '@/lib/office/http';
@@ -34,7 +38,7 @@ const text = (value: unknown, max: number) => (typeof value === 'string' ? value
 /**
  * POST: a kiosk print. Makes a normal run (so it's in Runs and its history)
  * from a kiosk design and the picked product, and records it as a kiosk run
- * waiting for its 12-label check. Printing then goes through the office
+ * with an optional test. Printing then goes through the office
  * printer's own endpoints, exactly like a run made in New run.
  */
 export async function POST(req: Request) {
@@ -50,34 +54,61 @@ export async function POST(req: Request) {
     const productName = text(data.productName, 200);
     const category = text(data.category, 100);
     const sql = officeSql();
-    const allowed = await sql`SELECT 1 FROM kiosk_designs k JOIN templates t ON t.id=k.template_id WHERE k.template_id=${data.templateId} AND t.archived_at IS NULL`;
+    const allowed = await sql`SELECT b.brands FROM kiosk_designs k JOIN templates t ON t.id=k.template_id LEFT JOIN kiosk_design_brands b ON b.template_id=k.template_id WHERE k.template_id=${data.templateId} AND t.archived_at IS NULL`;
     if (!allowed.length) throw new OfficeError('That label isn’t on the kiosk any more. Pick another one.', 409);
+    const brand = rows[0].brandName ?? '';
+    if (allowed[0].brands?.length && (!matchesBrand(allowed[0].brands, brand) || !matchesBrand([brand], (await manifestBrands(packageKey))[0] ?? ''))) {
+      throw new OfficeError('That design is restricted to a different Manifest brand. Choose another design.', 409);
+    }
     const design = await captureDesign(data.templateId);
     if (design.format.type !== 'thermal') throw new OfficeError('That label isn’t for the office label printer. Ask a manager.', 409);
-    const filled = kioskRunData(design.template, rows, quantity, design.format);
+    const packaging = data.packaging as Packaging;
+    if (!packaging || !cleanCategories([packaging.category]).length || typeof packaging.inhaled !== 'boolean' ||
+      typeof packaging.tac !== 'boolean' || !Array.isArray(packaging.onPack) || packaging.onPack.some(k => typeof k !== 'string')) {
+      throw new OfficeError('Check the packaging first.');
+    }
+    const info = inspectLabel(design.template);
+    const missing = gaps(info, packaging);
+    if (missing.length) throw new OfficeError('This design is missing ' + missing.join(', ') + '.');
+    const { used, pending } = await retailHistory(rows.map(row => row.retailId).filter(Boolean));
+    const busy = new Set(pending);
+    const units = orderUnits(rows.filter(row => !busy.has(row.retailId)), used);
+    const chosen = units.slice(0, quantity);
+    if (chosen.length < quantity || chosen.some((row, i) => row.retailId !== (data.selected as string[])?.[i])) {
+      throw new OfficeError('Retail ID history changed. Select the product again to refresh the preview.', 409);
+    }
+    if (!(data.edits as Record<string,string>)?.productName?.trim() && !chosen[0].productName?.trim()) throw new OfficeError('Enter a product name.');
+    const prepared = prepareRows(design.template, chosen, (data.edits ?? {}) as Record<string, string>);
+    if (prepared.some(row => !row.brandName?.trim() || info.columns.some(c => !row[c]?.trim()))) {
+      throw new OfficeError('Fill in the missing label details before printing.');
+    }
+    const filled = kioskRunData(design.template, prepared, quantity, design.format);
     if (!filled.ok) throw new OfficeError(filled.message, 400);
     const name = kioskRunName(productName || rows[0].itemName || rows[0].productName || '');
     // The same checks every new run passes (src/lib/validation.ts).
     validate({ name, templateId: data.templateId, staticValues: filled.staticValues, fieldMappings: filled.fieldMappings, dataSource: 'manifest', sourceData: filled.sourceData, mappedField: null, status: 'queued' }, 'run', true);
     const now = new Date().toISOString();
     const id = `run-${randomUUID()}`;
+    const testCount = data.test === true ? kioskTestCount(quantity, design.format.labelsAcross ?? 1) : 0;
+    const stage = testCount ? 'test' : 'approved';
+    const snapshot = { ...design, kiosk: { brand, packaging, testCount } };
     await db.insert(runs).values({
-      id, designSnapshot: design, name, templateId: data.templateId, presetId: null,
+      id, designSnapshot: snapshot, name, templateId: data.templateId, presetId: null,
       staticValues: filled.staticValues, fieldMappings: filled.fieldMappings, dataSource: 'manifest',
       sourceData: filled.sourceData, mappedField: null, status: 'queued', totalLabels: filled.sourceData.length,
       printedCount: 0, notes: null, pinnedAt: null, createdAt: now, updatedAt: now, completedAt: null,
     });
-    const testCount = kioskTestCount(quantity, design.format.labelsAcross ?? 1);
+    // The original table requires a positive count. The snapshot records zero when skipping.
     try {
-      await sql`INSERT INTO kiosk_runs(run_id,template_id,user_id,package_key,product_name,category,quantity,test_count)
-        VALUES(${id},${data.templateId},${user.id}::uuid,${packageKey},${productName},${category},${quantity},${testCount})`;
+      await sql`INSERT INTO kiosk_runs(run_id,template_id,user_id,package_key,product_name,category,quantity,test_count,stage)
+        VALUES(${id},${data.templateId},${user.id}::uuid,${packageKey},${productName},${category},${quantity},${testCount || quantity},${stage})`;
     } catch (error) {
       // Nothing was printed yet: take the run back out so no half-made print is left.
       await db.delete(runs).where(eq(runs.id, id)).catch(() => {});
       if (isMissingTable(error)) throw new OfficeError('Kiosk mode isn’t set up yet. Ask a manager.', 409);
       throw error;
     }
-    return json({ run: { id, name, totalLabels: filled.sourceData.length }, testCount }, 201);
+    return json({ run: { id, name, totalLabels: filled.sourceData.length }, testCount, stage }, 201);
   } catch (error) { return browserFailure(error); }
 }
 
@@ -104,7 +135,7 @@ export async function GET(req: Request) {
       rows = (product
         ? await sql`SELECT r.id, r.name, coalesce(r.design_snapshot->'template'->>'name', t.name) AS template_name,
             r.design_snapshot->'format'->>'type' AS format_type, r.total_labels, r.status, r.created_at,
-            k.stage, k.test_count, k.product_name, k.created_at AS kiosk_at
+            k.stage, coalesce((r.design_snapshot->'kiosk'->>'testCount')::int,k.test_count) AS test_count, k.product_name, k.created_at AS kiosk_at
           FROM runs r LEFT JOIN kiosk_runs k ON k.run_id=r.id LEFT JOIN templates t ON t.id=r.template_id
           WHERE r.id IN (
             SELECT run_id FROM kiosk_runs WHERE package_key=${product}
@@ -115,13 +146,23 @@ export async function GET(req: Request) {
           ORDER BY r.created_at DESC LIMIT 20`
         : await sql`SELECT r.id, r.name, coalesce(r.design_snapshot->'template'->>'name', t.name) AS template_name,
             r.design_snapshot->'format'->>'type' AS format_type, r.total_labels, r.status, r.created_at,
-            k.stage, k.test_count, k.product_name, k.created_at AS kiosk_at
+            k.stage, coalesce((r.design_snapshot->'kiosk'->>'testCount')::int,k.test_count) AS test_count, k.product_name, k.created_at AS kiosk_at
           FROM kiosk_runs k JOIN runs r ON r.id=k.run_id LEFT JOIN templates t ON t.id=r.template_id
           WHERE k.created_at > ${since.toISOString()}::timestamptz
           ORDER BY k.created_at DESC LIMIT 30`) as ListRow[];
     } catch (error) {
       if (isMissingTable(error)) throw new OfficeError('Kiosk mode isn’t set up yet. Ask a manager.', 409);
       throw error;
+    }
+    if (rows.length) {
+      const eligible = await sql`SELECT r.id FROM runs r JOIN kiosk_designs d ON d.template_id=r.template_id
+        LEFT JOIN kiosk_runs k ON k.run_id=r.id
+        LEFT JOIN kiosk_design_brands b ON b.template_id=d.template_id
+        WHERE r.id=ANY(${rows.map(row => row.id)}::text[])
+          AND (${product}='' OR coalesce(k.package_key,r.source_data->0->>'packageTag',r.source_data->0->>'tag')=${product})
+          AND (coalesce(cardinality(b.brands),0)=0 OR r.design_snapshot->'kiosk'->>'brand'=ANY(b.brands))`;
+      const available = new Set(eligible.map(row => row.id));
+      for (const row of rows) if (!available.has(row.id)) row.format_type = null;
     }
     const ids = rows.map((row) => row.id);
     const byRun = new Map<string, OfficeJobLike[]>();
@@ -146,4 +187,3 @@ export async function GET(req: Request) {
     });
   } catch (error) { return browserFailure(error); }
 }
-

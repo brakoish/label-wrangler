@@ -11,7 +11,7 @@ import type { LabelFormat, LabelTemplate } from '@/lib/types';
  * New run draws its preview (the same printer code, rendered on this device).
  * `lanes`: one set of values per label across the roll.
  */
-export function KioskPreview({ template, format, lanes, alt, className = '' }: { template: LabelTemplate; format: LabelFormat; lanes: Array<Record<string, string>>; alt: string; className?: string }) {
+export function KioskPreview({ template, format, lanes, alt, className = '', onReady }: { template: LabelTemplate; format: LabelFormat; lanes: Array<Record<string, string>>; alt: string; className?: string; onReady?: (ready: boolean) => void }) {
   const [result, setResult] = useState<{ key: string; state: RunPreviewState } | null>(null);
   const key = JSON.stringify([template.id, template.updatedAt, format.id, lanes]);
   useEffect(() => prepareRunPreview(
@@ -22,6 +22,7 @@ export function KioskPreview({ template, format, lanes, alt, className = '' }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   ), [key]);
   const state: RunPreviewState = result?.key === key ? result.state : { status: 'loading' };
+  useEffect(() => { onReady?.(state.status === 'ready'); }, [onReady, state.status]);
   const ratio = `${Math.max(0.1, format.width * Math.max(1, format.labelsAcross || 1))} / ${Math.max(0.1, format.height)}`;
   return (
     <div className={`relative flex w-full items-center justify-center overflow-hidden rounded-lg bg-zinc-100 ${className}`} style={{ aspectRatio: ratio }}>

@@ -76,3 +76,13 @@ export async function designCategories(): Promise<Record<string, KioskCategory[]
     throw error;
   }
 }
+
+export async function designBrands(): Promise<Record<string, string[]>> {
+  try {
+    const rows = await officeSql()`SELECT template_id, brands FROM kiosk_design_brands`;
+    return Object.fromEntries(rows.map(row => [row.template_id, row.brands]));
+  } catch (error) {
+    if (isMissingTable(error)) return {};
+    throw error;
+  }
+}

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Node regression harness */
-// Kiosk mode: quantities, the 12-then-the-rest split, product categories,
+// Kiosk mode: quantities, the 3-then-the-rest split, product categories,
 // filling a design from a product, who counts as a kiosk account, and what
 // happens before the kiosk tables exist. Offline: the database, the session
 // and cookies are in-memory fakes.
@@ -53,23 +53,25 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   assert.equal(plan.parseQuantity('100001').value, null, 'over the existing run limit');
   assert.equal(plan.parseQuantity('99999999999999999999').value, null);
 
-  // --- 12 first, then the rest -----------------------------------------------------
+  // --- 3 first, then the rest -----------------------------------------------------
   const spansOk = (split, total, cap) => {
     let next = split.test.to + 1;
     for (const part of split.rest) { assert.equal(part.from, next, 'the rest picks up right after the last label sent'); assert.ok(part.to - part.from + 1 <= cap, 'no send over the cap'); next = part.to + 1; }
     assert.equal(next - 1, total, 'every label is sent exactly once');
   };
   assert.deepEqual(plan.kioskSplit(1, 10000), { test: { from: 1, to: 1 }, rest: [] }, '1 label: the test is the whole print');
-  assert.deepEqual(plan.kioskSplit(12, 10000), { test: { from: 1, to: 12 }, rest: [] }, '12 labels: the test is the whole print');
-  assert.deepEqual(plan.kioskSplit(13, 10000), { test: { from: 1, to: 12 }, rest: [{ from: 13, to: 13 }] }, '13 labels: 12, then 1');
-  assert.deepEqual(plan.kioskSplit(500, 10000), { test: { from: 1, to: 12 }, rest: [{ from: 13, to: 500 }] }, '500 labels: 12, then 13-500');
+  assert.deepEqual(plan.kioskSplit(3, 10000), { test: { from: 1, to: 3 }, rest: [] });
+  assert.deepEqual(plan.kioskSplit(13, 10000), { test: { from: 1, to: 3 }, rest: [{ from: 4, to: 13 }] });
+  const direct = plan.rebuildKioskFlow({ total: 13, testTo: 0, stage: 'approved', cap: 8, requests: [] });
+  assert.deepEqual(direct.restPlan, [{ from: 1, to: 8 }, { from: 9, to: 13 }]);
+  assert.equal(plan.kioskPhase(direct, []), 'send-rest');
   const bitmap500 = plan.kioskSplit(5000, 500);
   assert.equal(bitmap500.rest.length, 10); spansOk(bitmap500, 5000, 500);
   for (const total of [1, 12, 13, 500]) spansOk(plan.kioskSplit(total, 100), total, 100);
   // A roll with labels side by side: the test is whole rows, so the rest never starts mid-row.
-  assert.equal(plan.kioskTestCount(500, 5), 15);
-  assert.equal(plan.kioskTestCount(500, 3), 12);
-  assert.equal(plan.kioskTestCount(7, 5), 7);
+  assert.equal(plan.kioskTestCount(500, 5), 5);
+  assert.equal(plan.kioskTestCount(500, 3), 3);
+  assert.equal(plan.kioskTestCount(7, 5), 5);
   const lanes = plan.kioskSplit(500, 100, 5); spansOk(lanes, 500, 100);
   assert.ok(lanes.rest.slice(0, -1).every((p) => p.to % 5 === 0), 'every part but the last ends on a whole row');
 
@@ -100,6 +102,31 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   // --- Filling a design from a product ----------------------------------------------
   const text = (fieldName, extra = {}) => ({ id: 'txt-' + fieldName, type: 'text', isStatic: false, fieldName, ...extra });
   const units = Array.from({ length: 5 }, (_, i) => ({ itemName: 'Blue Dream 3.5g', productName: 'Blue Dream', packageTag: '1A4000000000000000001234', batchNumber: 'B-7', retailId: `RID-${i + 1}`, unitIndex: String(i + 1), category: 'Flower' }));
+  const { orderUnits, inspectLabel, prepareRows, matchesBrand, gaps, checklist } = require('../../src/lib/kiosk/packaging.ts');
+  assert.equal(matchesBrand(['North','Blue'], ' north '), true);
+  assert.equal(matchesBrand(['North'], 'Northwest'), false);
+  assert.equal(matchesBrand(['North'], ''), false);
+  assert.equal(matchesBrand([], 'Other'), true);
+  const used = ['RID-1', 'RID-3'];
+  assert.deepEqual(orderUnits(units, used).map(r => r.retailId), ['RID-2','RID-4','RID-5','RID-1','RID-3']);
+  assert.deepEqual(orderUnits(units, units.map(r => r.retailId)), units);
+  assert.equal(orderUnits([...units, units[0], { retailId: '' }], []).length, 5);
+  const layout = { elements: [text('productName'),text('THC %'),text('cbdPercent'),text('tacPercent'),text('Net Wt'),text('expirationDate'),
+    { type:'qr',fieldName:'qr_qpt',isStatic:false }, { type:'text', isStatic:true,content:'Excelsior Legacy LLC | OCM-MICR-25-000243 | 11206 | sales@example.com' }] };
+  const info = inspectLabel(layout);
+  assert.equal(info.retail, true);
+  assert.equal(info.tac, true);
+  assert.ok(info.covers.includes('processor') && info.covers.includes('netWeight'));
+  assert.equal(inspectLabel({elements:[{type:'qr',isStatic:true,content:'https://example.com'}]}).retail, false);
+  const edited = prepareRows(layout, units, {brandName:'North', productName:'Dream',netWeight:'3.5 g',retailId:'fake'});
+  assert.equal(edited[0].productName, 'North Dream');
+  assert.equal(edited[0].retailId, 'RID-1');
+  assert.equal(edited[0].netWeight, '3.5 g');
+  assert.equal(units[0].productName, 'Blue Dream');
+  const pack = { category:'Flower', inhaled:true, tac:true, onPack:checklist('Flower',true) };
+  assert.deepEqual(gaps(info, pack), []);
+  assert.ok(gaps(info, {...pack,inhaled:false}).includes('THC mg/serving'));
+  assert.ok(gaps(info, {...pack,onPack:[]}).includes('Required warnings'));
   const plain = { elements: [text('productName'), text('batchNumber')] };
   let filled = plan.kioskRunData(plain, units, 40);
   assert.equal(filled.ok, true);
@@ -199,11 +226,11 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   reset(owner, () => missing());
   res = await designsRoute.GET(h.request('GET'));
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ready: false, categoriesReady: false, ids: [], categories: {}, canEdit: true });
+  assert.deepEqual(await res.json(), { ready: false, categoriesReady: false, ids: [], brands: {}, categories: {}, canEdit: true });
   reset(owner, (t, v) => isKiosk(t, v) ?? (/FROM kiosk_designs/.test(t) ? [{ template_id: 'tpl-a' }] : /FROM template_categories/.test(t) ? [{ template_id: 'tpl-a', category: 'Edible' }, { template_id: 'tpl-a', category: 'Flower' }] : []));
   h.results.push([]);
   res = await designsRoute.GET(h.request('GET'));
-  assert.deepEqual(await res.json(), { ready: true, categoriesReady: true, ids: ['tpl-a'], categories: { 'tpl-a': ['Flower', 'Edible'] }, canEdit: true, designs: [] }, 'a previewing owner gets the kiosk designs too');
+  assert.deepEqual(await res.json(), { ready: true, categoriesReady: true, ids: ['tpl-a'], brands: {}, categories: { 'tpl-a': ['Flower', 'Edible'] }, canEdit: true, designs: [] }, 'a previewing owner gets the kiosk designs too');
   reset(printer, (t, v) => isKiosk(t, v) ?? (/FROM kiosk_designs/.test(t) ? [{ template_id: 'tpl-a' }] : []));
   res = await designsRoute.GET(h.request('GET'));
   assert.equal('designs' in await res.json(), false, 'a print-only account gets no kiosk designs');
@@ -220,6 +247,13 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   h.results.push([{ id: 'tpl-a', archivedAt: null, type: 'thermal' }]);
   res = await designsRoute.PUT(h.request('PUT', { templateId: 'tpl-a', kiosk: true }));
   assert.equal(res.status, 409, 'saving before setup says so');
+
+  reset(owner, (t, v) => isKiosk(t,v) ?? (/SELECT template_id, brands FROM/.test(t) ? [{template_id:'tpl-a', brands:['North']}] : []));
+  h.results.push([{ id: 'tpl-a', archivedAt: null, type: 'thermal' }]);
+  res = await designsRoute.PUT(h.request('PUT', { templateId:'tpl-a', brands:[' North ', 'North'] }));
+  assert.equal(res.status,200);
+  assert.deepEqual((await res.json()).brands['tpl-a'],['North']);
+  assert.deepEqual(queries.find(q=>q.text.includes('INSERT INTO kiosk_design_brands')).values[1],['North']);
 
   // Runs: only the kiosk account, only once set up.
   const kioskRun = { templateId: 'tpl-a', quantity: 24, rows: units, packageKey: units[0].packageTag, productName: 'Blue Dream 3.5g', category: 'Flower' };
@@ -258,7 +292,24 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   assert.equal(res.status, 403, 'a print-only account cannot answer the kiosk check');
   reset(owner, (t, v) => isKiosk(t, v) ?? (/UPDATE kiosk_runs/.test(t) ? [{ stage: 'approved' }] : []));
   res = await stageRoute.PUT(h.request('PUT', { stage: 'approved' }), h.params('run-1'));
-  assert.deepEqual(await res.json(), { stage: 'approved' }, 'a previewing owner can answer the 12-label check');
+  assert.deepEqual(await res.json(), { stage: 'approved' }, 'a previewing owner can answer the test label check');
 
-  console.log('PASS kiosk: quantities, 12-then-rest (1/12/13/500), categories, filling designs, print phases, kiosk accounts, owner preview, missing tables');
+  const guided = { ...kioskRun, rows: units.map(r=>({...r,brandName:'North',thcPercent:'30',cbdPercent:'0',tacPercent:'32',netWeight:'3.5g'})), packaging:pack,
+    edits:{expirationDate:'12/01/27'}, quantity:4, selected:['RID-2','RID-3','RID-4','RID-5'] };
+  reset(kioskUser, (t,v)=>isKiosk(t,v) ?? (/FROM kiosk_designs k/.test(t) ? [{brands:['Other']}] : []));
+  res = await runsRoute.POST(h.request('POST', {...guided,edits:{brandName:'Other'}}));
+  assert.equal(res.status,409,'changing printed brand cannot unlock a restricted design');
+  for (const test of [false,true]) {
+    reset(kioskUser, (t,v)=>isKiosk(t,v) ?? (/FROM kiosk_designs k/.test(t) ? [{brands:[]}] : /WITH wanted/.test(t) ? [{id:'RID-1',sent:true}] : []));
+    h.results.push([{template:layout,format:{type:'thermal',dpi:203,width:2,height:1}}]);
+    res=await runsRoute.POST(h.request('POST',{...guided,test}));
+    const made=await res.json();
+    assert.equal(res.status,201,JSON.stringify(made));
+    assert.equal(made.testCount,test?3:0);
+    assert.equal(made.stage,test?'test':'approved');
+    const saved=h.log.find(calls=>calls[0][0]==='insert').find(entry=>entry[0]==='values')[1][0];
+    assert.equal(saved.sourceData[0].retailId,'RID-2');
+    assert.deepEqual(saved.designSnapshot.kiosk.packaging,pack);
+  }
+  console.log('PASS kiosk: quantities, 3-then-rest (1/12/13/500), categories, filling designs, print phases, kiosk accounts, owner preview, missing tables');
 })().catch((e) => { console.error(e); process.exitCode = 1; });

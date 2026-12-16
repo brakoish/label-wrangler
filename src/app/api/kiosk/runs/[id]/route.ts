@@ -7,7 +7,7 @@ import { requireKiosk } from '@/lib/kiosk/server';
 import { isMissingTable } from '@/lib/kiosk/plan';
 
 /**
- * PUT { stage: 'approved' | 'stopped' }: staff's answer to "Do these 12 labels
+ * PUT { stage: 'approved' | 'stopped' }: staff's answer to "Do these test labels
  * look right?". Only a test print waiting for that answer changes; the same
  * answer twice is fine. Stopping also pauses the run, so Runs shows it's
  * waiting for someone.

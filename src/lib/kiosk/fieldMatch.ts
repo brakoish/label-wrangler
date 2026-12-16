@@ -14,7 +14,11 @@ function normalizedFieldName(value: string) {
 const FIELD_ALIASES: Record<string, string[]> = {
   strain: ['strain', 'productName', 'itemName'],
   product: ['productName', 'itemName'],
-  size: ['quantity'],
+  size: ['netWeight'],
+  netwt: ['netWeight'],
+  weight: ['netWeight'],
+  retailidqr: ['retailId'],
+  brand: ['brandName'],
   tac: ['tacPercent'],
   tacpercent: ['tacPercent', 'totalActiveCannabinoidsPercent'],
   totalactivecannabinoids: ['totalActiveCannabinoidsPercent', 'tacPercent'],
@@ -82,6 +86,7 @@ export function findBestHeaderForField(field: string, headers: string[], rows: R
   const normalizedField = normalizedFieldName(field);
   const exact = headers.find((h) => normalizedFieldName(h) === normalizedField);
   if (exact) return exact;
+  if (codeType === 'qr' && /^qr(code)?\d*$/.test(normalizedField)) return 'retailId';
   // A barcode or QR code named "Barcode 1": the column that looks like its
   // codes (SKU, UPC, a package tag; a link for a QR code).
   if (codeType && /^(barcode|qr ?code|qr)\s*\d*$/i.test(field.trim())) return bestCodeColumn(codeType, headers, rows);

@@ -14,7 +14,7 @@ import { checkRunBarcodes } from '../barcodeCheck';
 import { findBestHeaderForField } from './fieldMatch';
 
 /** Labels in the test print staff check before the rest prints. */
-export const KIOSK_TEST_LABELS = 12;
+export const KIOSK_TEST_LABELS = 3;
 /** The most labels one run holds (the existing run limit in src/lib/validation.ts). Not a kiosk cap. */
 export const KIOSK_RUN_LIMIT = 100_000;
 /** The reason saved with a reprint started at the kiosk (the server keeps it with the send). */
@@ -34,7 +34,7 @@ export function parseQuantity(text: string): { value: number | null; error: stri
 }
 
 /**
- * Labels in the test print: the first 12, or all of them when there are 12 or
+ * Labels in the test print: the first 3, or all of them when there are 3 or
  * fewer. On a roll with several labels across it rounds up to a whole row, so
  * the rest never starts halfway along a row and leaves blank labels.
  */
@@ -115,7 +115,7 @@ export function designsInCategoryFirst<T extends { id: string }>(designs: Readon
 
 // --- Filling a design from a product ------------------------------------------
 
-const HEADERS: string[] = [...MANIFEST_FIELDS];
+const HEADERS: string[] = [...MANIFEST_FIELDS, 'netWeight', 'ingredients', 'processor', 'storage', 'instructions'];
 /** Details that are different on every unit of a package (Metrc retail IDs). */
 const PER_UNIT_COLUMNS = new Set(['retailId', 'unitIndex']);
 
@@ -271,7 +271,7 @@ export function kioskLabelsSent(flow: Pick<KioskFlowState, 'testIds' | 'restIds'
 /** Where the print is, from what this kiosk sent and what the office says about it. */
 export function kioskPhase(flow: KioskFlowState, jobs: ReadonlyArray<KioskJob>): KioskPhase {
   if (flow.stopped) return 'stopped';
-  const test = groupState(flow.testIds, jobs);
+  const test = flow.testTo === 0 ? 'done' : groupState(flow.testIds, jobs);
   if (test === 'none') return 'send-test';
   if (test === 'needs-check' || test === 'cancelled') return test;
   if (!flow.approved) return test === 'done' ? 'review' : test === 'printing' ? 'test-printing' : 'test-waiting';

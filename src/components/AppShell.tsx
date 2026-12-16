@@ -115,7 +115,7 @@ export function AppShell({ children, headerAction, beforeLeave }: AppShellProps)
     { href: '/runs', label: 'Runs', active: isRuns },
     { href: '/designer', label: 'Designs', active: isDesigner },
     { href: '/formats', label: 'Label sizes', active: isFormats },
-    ...(kioskPreview ? [{ href: '/kiosk', label: 'Kiosk', active: false }] : []),
+    ...(kioskPreview ? [{ href: '/kiosk', label: 'Switch to Kiosk', active: false }] : []),
   ];
 
   const activeLabel = navItems.find(item => item.active)?.label ?? '';

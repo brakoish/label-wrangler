@@ -14,6 +14,7 @@ export interface KioskRunListItem {
 /** GET /api/kiosk/designs. */
 export interface KioskDesignsAnswer {
   ready: boolean; categoriesReady: boolean; ids: string[];
+  brands?: Record<string, string[]>;
   categories: Record<string, KioskCategory[]>; canEdit: boolean;
   designs?: Array<{ template: LabelTemplate; format: LabelFormat }>;
 }

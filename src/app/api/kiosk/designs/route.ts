@@ -4,7 +4,7 @@ import { requireUser } from '@/lib/office/auth';
 import { officeSql } from '@/lib/office/db';
 import { db } from '@/lib/db';
 import { templates, formats } from '@/lib/db/schema';
-import { designCategories, kioskAccess, kioskDesignIds } from '@/lib/kiosk/server';
+import { designBrands, designCategories, kioskAccess, kioskDesignIds } from '@/lib/kiosk/server';
 import { KIOSK_CATEGORIES, cleanCategories, isMissingTable } from '@/lib/kiosk/plan';
 
 /**
@@ -15,12 +15,13 @@ import { KIOSK_CATEGORIES, cleanCategories, isMissingTable } from '@/lib/kiosk/p
 export async function GET(req: Request) {
   try {
     const access = await kioskAccess(req);
-    const [ids, categories] = await Promise.all([kioskDesignIds(), designCategories()]);
-    const base = { ready: ids !== null, categoriesReady: categories !== null, ids: ids ?? [], categories: categories ?? {}, canEdit: access.user.can_edit && !access.kiosk };
-    if ((!access.kiosk && !access.manager) || !ids?.length) return json(base);
+    const [ids, categories, brands] = await Promise.all([kioskDesignIds(), designCategories(), designBrands()]);
+    const base = { ready: ids !== null, categoriesReady: categories !== null, ids: ids ?? [], brands, categories: categories ?? {}, canEdit: access.user.can_edit && !access.kiosk };
+    const catalog = access.manager && new URL(req.url).searchParams.has('catalog');
+    if ((!access.kiosk && !access.manager) || !ids || (!catalog && !ids.length)) return json(base);
     const rows = await db.select({ template: templates, format: formats }).from(templates)
       .innerJoin(formats, eq(templates.formatId, formats.id))
-      .where(and(inArray(templates.id, ids), isNull(templates.archivedAt)));
+      .where(and(catalog ? eq(formats.type, 'thermal') : inArray(templates.id, ids), isNull(templates.archivedAt)));
     // The kiosk prints on the office label printer: roll (thermal) designs only.
     const designs = rows.filter((row) => row.format.type === 'thermal').sort((a, b) => a.template.name.localeCompare(b.template.name));
     return json({ ...base, designs });
@@ -40,6 +41,7 @@ export async function PUT(req: Request) {
     const data = await body(req, 8192);
     if (typeof data.templateId !== 'string' || !data.templateId || data.templateId.length > 200) throw new OfficeError('Invalid design');
     if (data.kiosk !== undefined && typeof data.kiosk !== 'boolean') throw new OfficeError('Invalid kiosk choice');
+    if (data.brands !== undefined && (!Array.isArray(data.brands) || data.brands.some(b => typeof b !== 'string' || !b.trim() || b.length > 300))) throw new OfficeError('Invalid brand selection');
     if (data.categories !== undefined && (!Array.isArray(data.categories) || data.categories.some((c) => typeof c !== 'string' || !(KIOSK_CATEGORIES as readonly string[]).includes(c)))) throw new OfficeError('Invalid categories');
     const [design] = await db.select({ id: templates.id, archivedAt: templates.archivedAt, type: formats.type }).from(templates)
       .innerJoin(formats, eq(templates.formatId, formats.id)).where(eq(templates.id, data.templateId));
@@ -53,6 +55,11 @@ export async function PUT(req: Request) {
       } else if (data.kiosk === false) {
         await sql`DELETE FROM kiosk_designs WHERE template_id=${design.id}`;
       }
+      if (Array.isArray(data.brands)) {
+        const names = [...new Set(data.brands.map(b => b.trim()))];
+        await sql`INSERT INTO kiosk_design_brands(template_id, brands) VALUES(${design.id}, ${names}::text[])
+          ON CONFLICT (template_id) DO UPDATE SET brands=EXCLUDED.brands`;
+      }
       if (data.categories !== undefined) {
         const chosen = cleanCategories(data.categories);
         await sql.transaction([
@@ -64,7 +71,7 @@ export async function PUT(req: Request) {
       if (isMissingTable(error)) throw new OfficeError('Kiosk mode isn’t set up yet, so this can’t be saved.', 409);
       throw error;
     }
-    const [ids, categories] = await Promise.all([kioskDesignIds(), designCategories()]);
-    return json({ ready: ids !== null, categoriesReady: categories !== null, ids: ids ?? [], categories: categories ?? {}, canEdit: true });
+    const [ids, categories, brands] = await Promise.all([kioskDesignIds(), designCategories(), designBrands()]);
+    return json({ ready: ids !== null, categoriesReady: categories !== null, ids: ids ?? [], brands, categories: categories ?? {}, canEdit: true });
   } catch (error) { return browserFailure(error); }
 }

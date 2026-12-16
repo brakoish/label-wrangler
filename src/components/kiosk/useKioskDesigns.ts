@@ -26,7 +26,7 @@ export function useKioskDesigns() {
       .finally(() => { if (active) setLoaded(true); });
     return () => { active = false; };
   }, []);
-  const save = useCallback(async (templateId: string, change: { kiosk?: boolean; categories?: KioskCategory[] }) => {
+  const save = useCallback(async (templateId: string, change: { brands?: string[]; kiosk?: boolean; categories?: KioskCategory[] }) => {
     setBusy(templateId); setError('');
     try {
       const response = await fetch('/api/kiosk/designs', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ templateId, ...change }) });

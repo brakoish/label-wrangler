@@ -10,6 +10,12 @@ CREATE TABLE IF NOT EXISTS kiosk_designs (
  added_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Brand choices survive turning a design off and back on. Empty means all brands.
+CREATE TABLE IF NOT EXISTS kiosk_design_brands (
+ template_id text PRIMARY KEY REFERENCES templates(id) ON DELETE CASCADE,
+ brands text[] NOT NULL
+);
+
 -- Accounts that sign in on the kiosk computer: they see only the kiosk.
 CREATE TABLE IF NOT EXISTS kiosk_accounts (
  user_id uuid PRIMARY KEY REFERENCES office_users(id) ON DELETE CASCADE,
@@ -24,7 +30,7 @@ CREATE TABLE IF NOT EXISTS template_categories (
  PRIMARY KEY (template_id, category)
 );
 
--- Runs made at the kiosk: which product, how many, and where the 12-label
+-- Runs made at the kiosk: which product, how many, and where the optional
 -- check stands (test printed, approved to print the rest, or stopped).
 CREATE TABLE IF NOT EXISTS kiosk_runs (
  run_id text PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
