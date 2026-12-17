@@ -31,6 +31,7 @@ import {
 } from '@/lib/webusbPrinter';
 import {
   isDazzleRunning,
+  defaultDazzlePrinter,
   listDazzlePrinters,
   printViaDazzle,
 } from '@/lib/dazzlePrinter';
@@ -135,8 +136,7 @@ export default function ScanModePage({ params }: { params: Promise<{ id: string 
         try {
           const ps = await listDazzlePrinters();
           const saved = typeof window !== 'undefined' ? localStorage.getItem('lw:dazzle-printer') : null;
-          const match = saved ? ps.find((p) => p.name === saved) : undefined;
-          setDazzleSelected(match?.name ?? ps.find((p) => p.is_default)?.name ?? ps[0]?.name ?? null);
+          setDazzleSelected(defaultDazzlePrinter(ps, saved));
         } catch {
           setTransportError('Couldn’t get the printer list from the label printer app on this computer. Check it’s open, then reload this page.');
         }

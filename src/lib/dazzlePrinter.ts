@@ -14,6 +14,14 @@ import { Dazzle } from 'dazzle-zpl';
 
 export type DazzlePrinter = { name: string; is_default: boolean };
 
+export function defaultDazzlePrinter(printers: DazzlePrinter[], saved?: string | null): string | null {
+  return printers.find(p => p.name === 'Black Zebra - ZD411 (Pi)')?.name
+    ?? printers.find(p => p.name === saved)?.name
+    ?? printers.find(p => p.is_default)?.name
+    ?? printers[0]?.name
+    ?? null;
+}
+
 const client = new Dazzle();
 
 /** Is the Dazzle desktop app running on localhost? */

@@ -62,6 +62,7 @@ import {
 } from '@/lib/webusbPrinter';
 import {
   isDazzleRunning,
+  defaultDazzlePrinter,
   listDazzlePrinters,
   printViaDazzle,
   type DazzlePrinter,
@@ -170,6 +171,7 @@ export function RunPrinter({ runId, onDone }: RunPrinterProps) {
   const [officeConnectionTarget, setOfficeConnectionTarget] = useState<HTMLDivElement | null>(null);
   const [usbPrinter, setUsbPrinter] = useState<ConnectedPrinter | null>(null);
   const [dazzlePrinters, setDazzlePrinters] = useState<DazzlePrinter[]>([]);
+  const dazzleDefault = defaultDazzlePrinter(dazzlePrinters);
   const [dazzleSelected, setDazzleSelected] = useState<string | null>(null);
   const [transportError, setTransportError] = useState<string | null>(null);
   const [printerStatusMessage, setPrinterStatusMessage] = useState<string | null>(null);
@@ -655,8 +657,7 @@ export function RunPrinter({ runId, onDone }: RunPrinterProps) {
           const ps = await listDazzlePrinters();
           setDazzlePrinters(ps);
           const savedPrinter = typeof window !== 'undefined' ? localStorage.getItem('lw:dazzle-printer') : null;
-          const match = savedPrinter ? ps.find((p) => p.name === savedPrinter) : undefined;
-          setDazzleSelected(match?.name ?? ps.find((p) => p.is_default)?.name ?? ps[0]?.name ?? null);
+          setDazzleSelected(defaultDazzlePrinter(ps, savedPrinter));
         } catch (err) {
           setTransportError(friendlyError(err, 'Couldn’t list the printers in the Dazzle app.'));
         }
@@ -1959,7 +1960,7 @@ export function RunPrinter({ runId, onDone }: RunPrinterProps) {
                         setDazzleSelected(value);
                         try { localStorage.setItem('lw:dazzle-printer', value); } catch { /* remembered for this page only */ }
                       }}
-                      options={dazzlePrinters.map((p) => ({ value: p.name, label: p.name, sublabel: p.is_default ? 'Default printer' : undefined }))}
+                      options={dazzlePrinters.map((p) => ({ value: p.name, label: p.name, sublabel: p.name === dazzleDefault ? 'Default printer' : undefined }))}
                     />
                   ) : <p className="text-sm text-zinc-300">{dazzlePrinters[0].name}</p>}
                   <p className="text-sm text-zinc-400">The Dazzle app can&apos;t tell if the printer is out of labels or ribbon, so watch the printer.</p>

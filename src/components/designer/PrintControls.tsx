@@ -20,6 +20,7 @@ import {
 } from '@/lib/webusbPrinter';
 import {
   isDazzleRunning,
+  defaultDazzlePrinter,
   listDazzlePrinters,
   printViaDazzle,
   printAllViaDazzle,
@@ -57,6 +58,7 @@ export function PrintControls({ format, template, testData, proofReady = true }:
 
   // Dazzle state
   const [dazzlePrinters, setDazzlePrinters] = useState<DazzlePrinter[]>([]);
+  const dazzleDefault = defaultDazzlePrinter(dazzlePrinters);
   const [selectedDazzlePrinter, setSelectedDazzlePrinter] = useState<string | null>(null);
   const [dazzlePickerOpen, setDazzlePickerOpen] = useState(false);
 
@@ -98,19 +100,6 @@ export function PrintControls({ format, template, testData, proofReady = true }:
           : 'webusb';
       setTransport(preferred);
       setTransportInitialized(true);
-
-      // If starting on Dazzle, preload printer list + restore saved printer
-      if (preferred === 'dazzle' && dz) {
-        try {
-          const ps = await listDazzlePrinters();
-          setDazzlePrinters(ps);
-          const savedPrinter = localStorage.getItem('lw:dazzle-printer');
-          const match = savedPrinter ? ps.find((p) => p.name === savedPrinter) : undefined;
-          setSelectedDazzlePrinter(match?.name ?? ps.find((p) => p.is_default)?.name ?? ps[0]?.name ?? null);
-        } catch (err) {
-          console.warn('Failed to list Dazzle printers', err);
-        }
-      }
     })();
   }, []);
 
@@ -155,14 +144,12 @@ export function PrintControls({ format, template, testData, proofReady = true }:
       try {
         const ps = await listDazzlePrinters();
         setDazzlePrinters(ps);
-        if (!selectedDazzlePrinter && ps.length > 0) {
-          setSelectedDazzlePrinter(ps.find((p) => p.is_default)?.name ?? ps[0].name);
-        }
+        const saved = localStorage.getItem('lw:dazzle-printer');
+        setSelectedDazzlePrinter(current => current ?? defaultDazzlePrinter(ps, saved));
       } catch (err) {
         console.warn('Failed to refresh Dazzle printers', err);
       }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transport, dazzleAvailable]);
 
   // WebUSB: auto-reconnect previously-authorized printer.
@@ -392,7 +379,7 @@ export function PrintControls({ format, template, testData, proofReady = true }:
                       }}
                       className={`flex w-full min-h-control-sm items-center rounded-md text-left px-2.5 text-sm hover:bg-zinc-800 transition-colors ${selectedDazzlePrinter === p.name ? 'text-amber-300' : 'text-zinc-100'}`}
                     >
-                      {p.name} {p.is_default && <span className="text-zinc-400">(default)</span>}
+                      {p.name} {p.name === dazzleDefault && <span className="text-zinc-400">(default)</span>}
                     </button>
                   ))}
               </PopLayer>
