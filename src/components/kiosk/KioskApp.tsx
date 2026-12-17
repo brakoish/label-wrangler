@@ -378,9 +378,8 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
   const { answer, error } = useKioskDesignList();
   const [history, setHistory] = useState<PrintHistory | null>(null);
   const [problem, setProblem] = useState('');
-  const [size, setSize] = useState('');
+  const [size, setSize] = useState('All');
   const [design, setDesign] = useState<KioskDesign | null>(null);
-  const [showAll, setShowAll] = useState(false);
   const [alternative, setAlternative] = useState<KioskDesign | null>(null);
   const first = product.rows[0];
   const brand = first.brandName || '';
@@ -411,17 +410,19 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
   const used = new Set(history?.used);
   const fresh = units.filter(row => !used.has(row.retailId)).length;
   const lastId = history?.previous?.templateId ?? history?.last?.templateId;
+  const related = history?.byCategory?.[pack.category];
+  const relatedLabel = `Last used for ${brand} ${pack.category.toLowerCase()}`;
   const catalog = useMemo(() => (answer?.designs ?? []).filter(d => kioskRoll(d.format, brand, product.name) && matchesBrand(answer?.brands?.[d.template.id], brand)).map(d => {
     const info = inspectLabel(d.template);
     const missing = gaps(info, pack);
     const id = d.template.id;
     const match = !answer?.categories[id]?.length || answer.categories[id].includes(pack.category);
     const repeated = info.covers.filter(k => pack.onPack.includes(k)).length;
-    const score = missing.length * 100 + (id === lastId ? -50 : 0) + (match ? 0 : 10) +
+    const score = missing.length * 100 + (id === lastId ? -50 : id === related?.templateId ? -25 : 0) + (match ? 0 : 10) +
       (info.tac === pack.tac ? 0 : 5) + repeated + (d.template.thermalRenderMode === 'bitmap-v1' ? 0 : 1);
     return { d, id, info, missing, score };
   })
-    .sort((a,b) => a.score - b.score), [answer, pack, lastId, brand, product.name]);
+    .sort((a,b) => a.score - b.score), [answer, pack, lastId, related, brand, product.name]);
   const uncovered = [...new Set(catalog.flatMap(c => c.missing))].filter(k => catalog.every(c => c.missing.includes(k)));
   const last = catalog.find(c => c.id === lastId);
   const sizes = [...new Set(['2 × 1','1.5 × 0.5', ...catalog.map(c => sizeOf(c.d))])];
@@ -429,7 +430,11 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
   const previousRoll = prior && sizeOf(prior.d);
   const fitting = catalog.filter(c => !c.missing.length);
   const matchingSizes = sizes.filter(s => fitting.some(c => sizeOf(c.d) === s));
-  const recommended = previousRoll && matchingSizes.includes(previousRoll) ? previousRoll : matchingSizes[0] || sizes[0];
+  const relatedDesign = catalog.find(c => c.id === related?.templateId);
+  const brandHint = related && <div className="rounded-lg bg-zinc-900 px-4 py-3">
+    <p className="font-medium text-amber-200">{relatedLabel} · {designTitle(related.design)}{relatedDesign && ' · ' + sizeOf(relatedDesign.d)}</p>
+    <p className="text-sm text-zinc-300">{related.product}{!relatedDesign && ' · This design is unavailable for this product in Kiosk.'}</p>
+  </div>;
   const needed = labelNeeds(pack).map(k => packageFields[k]).filter(field => !uncovered.includes(field));
   const area = (d: KioskDesign) => d.format.width * d.format.height;
   const source = alternative && inspectLabel(alternative.template);
@@ -441,7 +446,6 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
     .sort((a,b) => area(a.d) - area(b.d) || Number(b.info.vertical === source.vertical) - Number(a.info.vertical === source.vertical))
     : catalog.filter(c => size === 'All' || sizeOf(c.d) === size);
   const matches = candidates.filter(c => !c.missing.length);
-  const visible = alternative || showAll || !matches.length ? candidates : matches.slice(0,1);
   const suggest = (d: KioskDesign) => { setAlternative(d); setSize(sizeOf(d)); go(1); };
   const change = (field: string, value: string) => setEdits(prev => ({ ...prev, [field]: value }));
   const choose = (d: KioskDesign) => { setDesign(d); go(2); };
@@ -498,6 +502,7 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
             </section>
             <section className="card space-y-4 p-5">
               <h2 className="text-xl font-semibold">On the printed label</h2>
+              {brandHint}
               <label className="block">Product type
                 <select className="field mt-1" value={pack.category} onChange={e => {
                   const next = e.target.value as KioskCategory;
@@ -509,28 +514,26 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
               {['brandName','productName'].map(k => <label key={k} className="block">{editable[k]}<input className="field mt-1" value={edits[k]} onChange={e => change(k,e.target.value)} /></label>)}
               <label className="flex items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-amber-400" checked={pack.tac} onChange={e => setPack({ ...pack, tac:e.target.checked })} />Include total active cannabinoids (TAC)</label>
               {pack.inhaled && <label className="flex items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-amber-400" checked={!!pack.mgG} onChange={e => setPack({ ...pack, mgG:e.target.checked })} />Include milligrams per gram (mg/g)</label>}
-              <button type="button" className="btn btn-primary kiosk-btn w-full" disabled={!units.length || !edits.brandName.trim() || !edits.productName.trim()} onClick={() => { setAlternative(null); setShowAll(false); setSize(size === 'All' || matchingSizes.includes(size) ? size : recommended); go(1); }}>Choose size and design <ChevronRight className="size-5" /></button>
+              <button type="button" className="btn btn-primary kiosk-btn w-full" disabled={!units.length || !edits.brandName.trim() || !edits.productName.trim()} onClick={() => { setAlternative(null); setSize('All'); go(1); }}>Choose size and design <ChevronRight className="size-5" /></button>
               {last && !last.missing.length && answer.ids.includes(last.id) && <button type="button" className="btn btn-secondary kiosk-btn w-full" disabled={!units.length || !edits.brandName.trim() || !edits.productName.trim()} onClick={() => { setSize(sizeOf(last.d)); choose(last.d); }}>Use last design</button>}
             </section>
           </div>
           {historyList}
         </>}
         {step === 1 && <>
-          <h1 className="text-2xl font-semibold">Choose your roll size</h1>
+          <h1 className="text-2xl font-semibold">Choose a design</h1>
+          {!alternative && brandHint}
           <div className="flex flex-wrap gap-2" role="group" aria-label="Label sizes in inches">
-            {[...sizes,'All'].map(s => <button type="button" key={s} aria-pressed={!alternative && s === size} className={`btn kiosk-btn ${!alternative && s === size ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setAlternative(null); setShowAll(s === 'All'); setSize(s); }}>{s}{s.includes('×') && '″'}{s === previousRoll && ' · Last used'}</button>)}
+            {['All',...sizes].map(s => <button type="button" key={s} aria-pressed={!alternative && s === size} className={`btn kiosk-btn ${!alternative && s === size ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setAlternative(null); setSize(s); }}>{s === 'All' ? 'All sizes' : s}{s.includes('×') && '″'}{s === previousRoll && ' · Last used'}</button>)}
           </div>
-          {!alternative && matches.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-lg font-medium">{showAll ? 'All designs' : 'Recommended design'} · {matches.length} {matches.length === 1 ? 'match' : 'matches'}</p>
-            {candidates.length > 1 && <button type="button" className="btn btn-secondary kiosk-btn" onClick={() => setShowAll(!showAll)}>{showAll ? 'Show recommendation' : 'Show all designs'}</button>}
-          </div>}
+          {!alternative && <p className="text-zinc-300">{candidates.length} {candidates.length === 1 ? 'design' : 'designs'} · {matches.length} {matches.length === 1 ? 'matches' : 'match'} your checklist</p>}
           {alternative && <p role="status">Alternatives to {alternative.template.name} · Same roll first, then larger rolls. Check the preview before choosing.</p>}
           {size && !matches.length && <p role="status" className="text-amber-200">No complete match. {catalog.some(c => !c.missing.length && sizeOf(c.d) !== size)
             ? 'Try ' + [...new Set(catalog.filter(c => !c.missing.length && sizeOf(c.d) !== size).map(c => sizeOf(c.d)))].join(' or ') + ' to cover the checklist.'
             : 'Check the missing items below against the package.'}
             <button type="button" className="ml-3 underline" onClick={() => go(0)}>Review checklist</button></p>}
-          <ul className={visible.length === 1 ? "mx-auto grid max-w-2xl" : "grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3"}>
-            {visible.map(({ d, id, info, missing }) => {
+          <ul className={candidates.length === 1 ? "mx-auto grid max-w-2xl" : "grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3"}>
+            {candidates.map(({ d, id, info, missing }) => {
               const rows = prepareRows(d.template, units.slice(0,d.format.labelsAcross || 1), edits);
               const check = kioskDesignCheck(d.template, rows, d.format);
               const missingValues = info.columns.filter(k => !rows[0]?.[k]?.trim());
@@ -541,7 +544,8 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
                 <KioskPreview template={d.template} format={d.format} lanes={laneValues(check,rows,d.format.labelsAcross || 1)} alt={d.template.name} kiosk />
                 <h2 className="text-lg font-semibold">{designTitle(d.template.name)}</h2>
                 <p className="text-sm text-zinc-300">{[info.tac ? 'TAC + THC + CBD' : 'THC + CBD', ...(info.columns.includes('thcMgG') ? ['mg/g'] : []), ...info.covers.map(k => k === 'processor' ? 'Processor' : packageFields[k])].join(' · ')}</p>
-                {id === lastId && <span className="text-amber-300">Last used</span>}
+                {id === lastId ? <span className="text-amber-300">Last used for this product</span>
+                  : id === related?.templateId && <span className="text-amber-300">{relatedLabel}</span>}
                 {info.image && <p className="text-amber-200">Check the fixed artwork for this brand.</p>}
                 {missing.length ? <p className="text-sm text-amber-200">Missing · {missing.join(', ')}</p> : <p className="text-sm text-emerald-300">Matches your checklist</p>}
                 <button type="button" disabled={!!missing.length} className="btn btn-primary kiosk-btn mt-auto" onClick={() => choose(d)}>{missing.length ? 'Doesn’t cover checklist' : 'Review this design'}</button>

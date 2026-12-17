@@ -111,6 +111,7 @@ export function orderUnits(rows: Row[], used: string[]) {
 export interface PrintHistory {
   used: string[];
   pending: string[];
+  byCategory?: Partial<Record<KioskCategory, { templateId: string; design: string; product: string }>>;
   previous?: { templateId: string; formatId: string | null } | null;
   last: { templateId: string; packaging: Packaging } | null;
 }

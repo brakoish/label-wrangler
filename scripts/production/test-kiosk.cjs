@@ -23,6 +23,9 @@ function officeSql() {
   return fn;
 }
 mock('src/lib/office/db.ts', { officeSql });
+mock('src/lib/kiosk/brands.server.ts', {
+  brandProducts: async brand => brand === 'synergy' ? new Map([['synergy blue lobster', 'Flower']]) : new Map(),
+});
 const jar = new Map();
 const cookieStore = { get: (k) => (jar.has(k) ? { name: k, value: jar.get(k) } : undefined), set: (k, v) => jar.set(k, v), delete: (k) => jar.delete(k) };
 require.cache[require.resolve('next/headers')] = { id: 'next/headers', filename: require.resolve('next/headers'), loaded: true, exports: { cookies: async () => cookieStore }, children: [], paths: [] };
@@ -30,6 +33,7 @@ require.cache[require.resolve('next/headers')] = { id: 'next/headers', filename:
 const plan = require('../../src/lib/kiosk/plan.ts');
 const server = require('../../src/lib/kiosk/server.ts');
 const statusRoute = require('../../src/app/api/kiosk/status/route.ts');
+const historyRoute = require('../../src/app/api/kiosk/history/route.ts');
 const designsRoute = require('../../src/app/api/kiosk/designs/route.ts');
 const runsRoute = require('../../src/app/api/kiosk/runs/route.ts');
 const stageRoute = require('../../src/app/api/kiosk/runs/[id]/route.ts');
@@ -252,6 +256,21 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   let res = await statusRoute.GET(h.request('GET'));
   assert.deepEqual(await res.json(), { ready: true, kiosk: true, preview: false, canEdit: false, canPrint: true, username: 'kiosk' });
   assert.equal(jar.get(server.KIOSK_HINT_COOKIE), '1', 'a kiosk browser gets the hint');
+  // Previously sent designs may guide a different product, never its packaging or IDs.
+  reset(kioskUser, (t, v) => isKiosk(t, v) ?? (t.includes('WITH sends') ? [
+    { product: 'Another brand', brand: 'other', category: 'Flower', template_id: 'wrong' },
+    { product: 'Unknown', brand: '', category: 'Flower', template_id: 'unknown' },
+    { product: 'Synergy cartridge', brand: 'synergy', category: 'Vape', template_id: 'vape', design: 'Tall' },
+    { product: 'Synergy Blue Lobster', brand: '', category: null, template_id: 'mini', design: 'Mini TAC' },
+    { product: 'Synergy older', brand: 'synergy', category: 'Bud/Flower - Each', template_id: 'old' },
+  ] : []));
+  const history = await historyRoute.POST(h.request('POST', { ids: ['fresh'], product: 'New strain', brand: ' Synergy ' }));
+  assert.deepEqual(await history.json(), { used: [], pending: [], previous: null, last: null, byCategory: {
+    Flower: { templateId: 'mini', design: 'Mini TAC', product: 'Synergy Blue Lobster' },
+    Vape: { templateId: 'vape', design: 'Tall', product: 'Synergy cartridge' },
+  } });
+  const unbranded = await historyRoute.POST(h.request('POST', { ids: ['fresh'], product: 'New strain', brand: '' }));
+  assert.deepEqual((await unbranded.json()).byCategory, {});
   sqlAnswer = (t, v) => isKiosk(t, v) ?? []; h.session.user = owner;
   res = await statusRoute.GET(h.request('GET'));
   { const body = await res.json(); assert.equal(body.kiosk, false); assert.equal(body.preview, true, 'the owner may preview'); }

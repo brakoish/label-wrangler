@@ -1,5 +1,49 @@
 import { officeSql } from '../office/db';
+import { brandProducts } from './brands.server';
+import { plainCategory } from './plan';
 import type { PrintHistory } from './packaging';
+
+// Design hints only. Never reuse another product's packaging or Retail IDs.
+export async function brandHistory(name: string) {
+  const brand = name.trim().toLowerCase();
+  const byCategory: NonNullable<PrintHistory['byCategory']> = {};
+  if (!brand) return byCategory;
+  const sql = officeSql();
+  const products = await brandProducts(brand).catch(() => null);
+  const rows = await sql`WITH sends AS (
+      SELECT run_id, created_at::timestamptz AS sent_at, range_from FROM run_print_events
+        WHERE event_type IN ('sent','confirmed')
+      UNION ALL
+      SELECT o.run_id, j.updated_at, j.range_from FROM office_jobs j
+        JOIN office_requests o ON o.id=j.request_id WHERE j.state='sent_to_printer'
+    ), latest AS (
+      SELECT DISTINCT ON (run_id) * FROM sends ORDER BY run_id, sent_at DESC
+    ), printed AS (
+      SELECT r.template_id, t.name AS design,
+        coalesce(nullif(k.product_name,''), unit->>'productName', r.static_values->>'productName') AS product,
+        lower(trim(coalesce(r.design_snapshot->'kiosk'->>'brand', unit->>'brandName',''))) AS brand,
+        coalesce(nullif(k.category,''),unit->>'category') AS category,
+        coalesce(s.sent_at,r.completed_at::timestamptz,r.created_at::timestamptz) AS printed_at
+      FROM runs r JOIN templates t ON t.id=r.template_id
+      LEFT JOIN latest s ON s.run_id=r.id LEFT JOIN kiosk_runs k ON k.run_id=r.id
+      CROSS JOIN LATERAL (SELECT r.source_data->(coalesce(s.range_from,1)-1) AS unit) u
+      WHERE r.data_source='manifest' AND (s.run_id IS NOT NULL OR r.printed_count>0)
+        AND k.stage IS DISTINCT FROM 'stopped'
+    )
+    SELECT template_id, design, product, brand, category FROM printed
+    WHERE brand=${brand} OR (brand='' AND lower(trim(product))=ANY(${products ? [...products.keys()] : []}::text[]))
+    ORDER BY printed_at DESC`;
+  for (const row of rows) {
+    const product = row.product?.trim();
+    if (!product || (row.brand && row.brand !== brand)) continue;
+    const known = products?.get(product.toLowerCase());
+    if (!row.brand && !known) continue;
+    const type = row.category ? plainCategory(row.category) : known;
+    if (!type || type === 'Other') continue;
+    byCategory[type] ??= { templateId: row.template_id, design: row.design, product };
+  }
+  return byCategory;
+}
 
 // Legacy Manifest runs often retain only the mapped columns, with no package tag.
 // Match the actual Retail IDs and sent ranges, never a name or a planned quantity.

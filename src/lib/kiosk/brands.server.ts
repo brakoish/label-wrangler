@@ -1,4 +1,22 @@
 import { neon } from '@neondatabase/serverless';
+import { plainCategory, type KioskCategory } from './plan';
+
+// Older Manifest runs often saved the mapped product name without its brand or type.
+export async function brandProducts(brand: string) {
+  const products = new Map<string, KioskCategory>();
+  const license = process.env.METRC_LICENSE_DISTRIBUTOR;
+  if (!process.env.MANIFEST_DATABASE_URL || !license) return products;
+  const sql = neon(process.env.MANIFEST_DATABASE_URL);
+  const rows = await sql`SELECT DISTINCT lower(trim(mi.item_name)) AS product, mi.product_category_name AS category
+    FROM metrc_items mi JOIN brands b ON b.id=mi.brand_id
+    WHERE mi.license_number=${license} AND lower(trim(b.name))=${brand} AND trim(mi.item_name)<>''`;
+  for (const { product, category } of rows) {
+    const type = plainCategory(category);
+    const prior = products.get(product);
+    products.set(product, prior && prior !== type ? 'Other' : type);
+  }
+  return products;
+}
 
 export async function manifestBrands(): Promise<string[]> {
   const license = process.env.METRC_LICENSE_DISTRIBUTOR;
