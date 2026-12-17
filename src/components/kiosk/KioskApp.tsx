@@ -397,7 +397,7 @@ function DesignStep({ product, onBack, onStarted, onOpenRun }: {
   const used = new Set(history?.used);
   const fresh = units.filter(row => !used.has(row.retailId)).length;
   const lastId = history?.last?.templateId;
-  const catalog = useMemo(() => (answer?.designs ?? []).filter(d => kioskRoll(d.format, brand) && matchesBrand(answer?.brands?.[d.template.id], brand)).map(d => {
+  const catalog = useMemo(() => (answer?.designs ?? []).filter(d => kioskRoll(d.format, brand, product.name) && matchesBrand(answer?.brands?.[d.template.id], brand)).map(d => {
     const info = inspectLabel(d.template);
     const missing = gaps(info, pack);
     const id = d.template.id;
@@ -407,7 +407,7 @@ function DesignStep({ product, onBack, onStarted, onOpenRun }: {
       (info.tac === pack.tac ? 0 : 5) + repeated + (d.template.thermalRenderMode === 'bitmap-v1' ? 0 : 1);
     return { d, id, info, missing, score };
   })
-    .sort((a,b) => a.score - b.score), [answer, pack, lastId, brand]);
+    .sort((a,b) => a.score - b.score), [answer, pack, lastId, brand, product.name]);
   const uncovered = [...new Set(catalog.flatMap(c => c.missing))].filter(k => catalog.every(c => c.missing.includes(k)));
   const last = catalog.find(c => c.id === lastId);
   const sizes = [...new Set(['2 × 1','1.5 × 0.5', ...catalog.map(c => sizeOf(c.d))])];

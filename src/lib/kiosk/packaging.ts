@@ -19,10 +19,11 @@ export function checklist(category: KioskCategory, inhaled: boolean) {
     'solvents'];
 }
 
-export function kioskRoll(f: Pick<LabelFormat, 'width' | 'height' | 'shape'>, brand: string) {
+export function kioskRoll(f: Pick<LabelFormat, 'width' | 'height' | 'shape'>, brand: string, product = '') {
   const teyo = brand.trim().toLowerCase() === 'teyo';
   const [w,h] = [Math.max(f.width,f.height), Math.min(f.width,f.height)];
-  if (f.shape === 'circle') return teyo && w === 1.25 && h === 1.25;
+  if (f.shape === 'circle') return teyo && w === 1.25 && h === 1.25 &&
+    /(?:^|[^\w.])2(?:\.0+)?\s*(?:g|grams?)\b/i.test(product) && /\bjars?\b/i.test(product);
   return (w === 1.5 && h === .5) || (w === 2 && h === 1) || (teyo && w === 3 && h === 2);
 }
 

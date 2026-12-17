@@ -1,5 +1,5 @@
 import { retailHistory } from '@/lib/kiosk/history.server';
-import { manifestBrands } from '@/lib/kiosk/brands.server';
+import { manifestProduct } from '@/lib/kiosk/brands.server';
 import { gaps, inspectLabel, kioskRoll, matchesBrand, orderUnits, prepareRows, type Packaging } from '@/lib/kiosk/packaging';
 import { cleanCategories, kioskLabelValues } from '@/lib/kiosk/plan';
 import { kioskProof } from '@/lib/kiosk/proof.server';
@@ -58,14 +58,16 @@ export async function POST(req: Request) {
     const allowed = await sql`SELECT b.brands FROM kiosk_designs k JOIN templates t ON t.id=k.template_id LEFT JOIN kiosk_design_brands b ON b.template_id=k.template_id WHERE k.template_id=${data.templateId} AND t.archived_at IS NULL`;
     if (!allowed.length) throw new OfficeError('That label isn’t on the kiosk any more. Pick another one.', 409);
     const brand = rows[0].brandName ?? '';
-    if (allowed[0].brands?.length && (!matchesBrand(allowed[0].brands, brand) || !matchesBrand([brand], (await manifestBrands(packageKey))[0] ?? ''))) {
+    if (!matchesBrand(allowed[0].brands, brand)) {
       throw new OfficeError('That design is restricted to a different Manifest brand. Choose another design.', 409);
     }
     const design = await captureDesign(data.templateId);
     if (design.format.type !== 'thermal') throw new OfficeError('That label isn’t for the office label printer. Ask a manager.', 409);
-    if (!kioskRoll(design.format,brand) || (!kioskRoll(design.format,'') && !allowed[0].brands?.length &&
-      !kioskRoll(design.format,(await manifestBrands(packageKey))[0] ?? ''))) {
-      throw new OfficeError('Choose a roll available for this Manifest brand.',409);
+    if (allowed[0].brands?.length || !kioskRoll(design.format, '')) {
+      const product = await manifestProduct(packageKey);
+      if (!product || !matchesBrand([brand], product.brand) || !kioskRoll(design.format, product.brand, product.name)) {
+        throw new OfficeError('Choose a roll available for this Manifest product.', 409);
+      }
     }
     const packaging = data.packaging as Packaging;
     if (!packaging || !cleanCategories([packaging.category]).length || typeof packaging.inhaled !== 'boolean' ||
@@ -169,14 +171,14 @@ export async function GET(req: Request) {
       throw error;
     }
     if (rows.length) {
-      const eligible = await sql`SELECT r.id, r.design_snapshot->'format' AS format, r.design_snapshot->'kiosk'->>'brand' AS brand
+      const eligible = await sql`SELECT r.id, r.design_snapshot->'format' AS format, r.design_snapshot->'kiosk'->>'brand' AS brand, k.product_name
         FROM runs r JOIN kiosk_designs d ON d.template_id=r.template_id
         LEFT JOIN kiosk_runs k ON k.run_id=r.id
         LEFT JOIN kiosk_design_brands b ON b.template_id=d.template_id
         WHERE r.id=ANY(${rows.map(row => row.id)}::text[])
           AND (${product}='' OR coalesce(k.package_key,r.source_data->0->>'packageTag',r.source_data->0->>'tag')=${product})
           AND (coalesce(cardinality(b.brands),0)=0 OR r.design_snapshot->'kiosk'->>'brand'=ANY(b.brands))`;
-      const available = new Set(eligible.filter(row => row.format && kioskRoll(row.format, row.brand ?? '')).map(row => row.id));
+      const available = new Set(eligible.filter(row => row.format && kioskRoll(row.format, row.brand ?? '', row.product_name ?? '')).map(row => row.id));
       for (const row of rows) if (!available.has(row.id)) row.format_type = null;
     }
     const ids = rows.map((row) => row.id);

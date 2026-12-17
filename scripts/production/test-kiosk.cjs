@@ -156,7 +156,9 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
     for (const [width,height] of [[2,1],[1.5,.5]]) assert.equal(kioskRoll({width,height},brand),true);
     for (const [width,height] of [[1.5,1],[2.5,1]]) assert.equal(kioskRoll({width,height},brand),false);
     assert.equal(kioskRoll({width:3,height:2},brand),brand==='Teyo');
-    assert.equal(kioskRoll({width:1.25,height:1.25,shape:'circle'},brand),brand==='Teyo');
+    const circle = {width:1.25,height:1.25,shape:'circle'};
+    for (const name of ['', '2g Rosin Slip','0.2g Jar','12g Jar','0.5g Blueberry Rain Rosin']) assert.equal(kioskRoll(circle,brand,name),false);
+    for (const name of ['Teyo - Strawberry Poison - 2g Rosin Jar','2 g Jar']) assert.equal(kioskRoll(circle,brand,name),brand==='Teyo');
   }
   assert.deepEqual(gaps(info, pack), []);
   assert.ok(gaps(info, {...pack,inhaled:false}).includes('THC mg/serving'));
