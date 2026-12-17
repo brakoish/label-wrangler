@@ -1,4 +1,4 @@
-import type { LabelTemplate } from '../types';
+import type { LabelFormat, LabelTemplate } from '../types';
 import { kioskMappings, type KioskCategory } from './plan';
 
 type Row = Record<string, string>;
@@ -9,14 +9,21 @@ export const packageFields: Row = {
   ingredients: 'Ingredients and allergens', storage: 'Storage instructions', warnings: 'Required warnings',
   servingSize: 'Serving size', servingCount: 'Servings per package', instructions: 'Directions for use',
   nutrition: 'Nutrition or supplement facts, if applicable', solvents: 'Solvents, if used',
-  terpenes: 'Terpene profile, if marketed', marketed: 'Other marketed cannabinoids, if any',
+  marketed: 'Other marketed cannabinoids, if any',
 };
 
 export function checklist(category: KioskCategory, inhaled: boolean) {
   return ['netWeight', 'processor', 'ingredients', 'storage', 'warnings',
     ...(!inhaled ? ['servingSize', 'servingCount', 'instructions'] : []),
     ...(category === 'Edible' || category === 'Other' ? ['nutrition'] : []),
-    'solvents', 'terpenes', 'marketed'];
+    'solvents'];
+}
+
+export function kioskRoll(f: Pick<LabelFormat, 'width' | 'height' | 'shape'>, brand: string) {
+  const teyo = brand.trim().toLowerCase() === 'teyo';
+  const [w,h] = [Math.max(f.width,f.height), Math.min(f.width,f.height)];
+  if (f.shape === 'circle') return teyo && w === 1.25 && h === 1.25;
+  return (w === 1.5 && h === .5) || (w === 2 && h === 1) || (teyo && w === 3 && h === 2);
 }
 
 export const editable: Row = {
@@ -51,6 +58,8 @@ export interface Packaging {
   inhaled: boolean;
   onPack: string[];
   tac: boolean;
+  marketed?: boolean;
+  mgG?: boolean;
 }
 
 export function gaps(info: ReturnType<typeof inspectLabel>, pack: Packaging) {
@@ -58,6 +67,10 @@ export function gaps(info: ReturnType<typeof inspectLabel>, pack: Packaging) {
   const need = ['productName', 'expirationDate', ...potency].filter(c => !info.columns.includes(c)).map(c => editable[c]);
   if (!info.retail) need.push('Retail ID QR');
   if (pack.tac && !info.tac) need.push('TAC');
+  if (pack.inhaled && pack.mgG) {
+    for (const k of ['thcMgG','cbdMgG', ...(pack.tac ? ['tacMgG'] : [])]) if (!info.columns.includes(k)) need.push(editable[k]);
+  }
+  if (pack.marketed && !pack.onPack.includes('marketed') && !info.covers.includes('marketed')) need.push(packageFields.marketed);
   for (const key of checklist(pack.category, pack.inhaled)) {
     if (!pack.onPack.includes(key) && !info.covers.includes(key)) need.push(packageFields[key]);
   }

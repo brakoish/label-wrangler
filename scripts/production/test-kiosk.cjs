@@ -124,6 +124,40 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   assert.equal(edited[0].netWeight, '3.5 g');
   assert.equal(units[0].productName, 'Blue Dream');
   const pack = { category:'Flower', inhaled:true, tac:true, onPack:checklist('Flower',true) };
+  assert.deepEqual(gaps(info, {...pack,mgG:true}), ['THC mg/g','CBD mg/g','TAC mg/g']);
+  assert.ok(!pack.onPack.includes('terpenes'));
+  assert.ok(!checklist('Edible',false).includes('terpenes'));
+  assert.ok(!pack.onPack.includes('marketed'));
+  assert.ok(gaps(info, {...pack,marketed:true}).some(f=>f.includes('marketed')));
+  assert.deepEqual(gaps(info, {...pack,marketed:true,onPack:[...pack.onPack,'marketed']}),[]);
+  const { kioskRoll } = require('../../src/lib/kiosk/packaging.ts');
+  const { kioskProof } = require('../../src/lib/kiosk/proof.server.ts');
+  const roll = { type:'thermal', width:2, height:1, dpi:203 };
+  const responsive = { thermalRenderMode:'bitmap-v1', elements:[
+    { type:'text', id:'name', fieldName:'productName', x:10, y:10, width:60, height:22, longX:10, longWidth:370,
+      fontSize:7, minFontSize:6, fontWeight:'bold', color:'#000000', fontFamily:'Liberation Sans', textAlign:'left', rotation:0, zIndex:0, isStatic:false },
+    { type:'qr', id:'code', errorCorrection:'M', fieldName:'retailId', x:100, y:10, longX:100, longY:45, width:99, height:99, rotation:0, zIndex:1, isStatic:false },
+  ] };
+  const sample = { productName:'Blue', retailId:'HTTPS://EXAMPLE.INVALID/TEST0000000001' };
+  const normal = await kioskProof(responsive, roll, [sample]);
+  assert.ok(normal.bitmap.zpl && !normal.adjusted, JSON.stringify(normal.bitmap.warnings));
+  const long = { ...sample, productName:'A much longer product name' };
+  const moved = await kioskProof(responsive, roll, [long]);
+  assert.ok(moved.adjusted && moved.bitmap.zpl && moved.bitmap.proof);
+  assert.equal(moved.template.elements[1].y,45);
+  assert.equal(responsive.elements[1].y,10);
+  assert.equal((await kioskProof(moved.template, roll, [long])).bitmap.pixelDigest, moved.bitmap.pixelDigest);
+  const blocked = await kioskProof(responsive, roll, [{...sample, productName:'W'.repeat(150)}]);
+  assert.ok(blocked.bitmap.proof && !blocked.bitmap.zpl && blocked.bitmap.warnings[0].elementId==='name');
+  const collision = structuredClone(responsive);
+  collision.elements[1].longY=10;
+  assert.equal((await kioskProof(collision, roll, [long])).bitmap.zpl, '');
+  for (const brand of ['Teyo','Synergy','Terp Selection']) {
+    for (const [width,height] of [[2,1],[1.5,.5]]) assert.equal(kioskRoll({width,height},brand),true);
+    for (const [width,height] of [[1.5,1],[2.5,1]]) assert.equal(kioskRoll({width,height},brand),false);
+    assert.equal(kioskRoll({width:3,height:2},brand),brand==='Teyo');
+    assert.equal(kioskRoll({width:1.25,height:1.25,shape:'circle'},brand),brand==='Teyo');
+  }
   assert.deepEqual(gaps(info, pack), []);
   assert.ok(gaps(info, {...pack,inhaled:false}).includes('THC mg/serving'));
   assert.ok(gaps(info, {...pack,onPack:[]}).includes('Required warnings'));
@@ -299,6 +333,19 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   reset(kioskUser, (t,v)=>isKiosk(t,v) ?? (/FROM kiosk_designs k/.test(t) ? [{brands:['Other']}] : []));
   res = await runsRoute.POST(h.request('POST', {...guided,edits:{brandName:'Other'}}));
   assert.equal(res.status,409,'changing printed brand cannot unlock a restricted design');
+  const bitmapLayout = { ...responsive, elements: [...responsive.elements, ...['thcPercent','cbdPercent','tacPercent','expirationDate'].map((fieldName,i) =>
+    ({ ...responsive.elements[0], id:fieldName, fieldName, x:220, y:48+26*i, width:150, longX:220, longWidth:150 }))] };
+  const preview = await kioskProof(bitmapLayout,roll,[{...guided.rows[1],productName:'North Blue Dream',expirationDate:'12/01/27'}]);
+  for (const previewDigest of ['stale', preview.bitmap.pixelDigest]) {
+    reset(kioskUser, (t,v)=>isKiosk(t,v) ?? (/FROM kiosk_designs k/.test(t) ? [{brands:[]}] : /WITH wanted/.test(t) ? [{id:'RID-1',sent:true}] : []));
+    h.results.push([{template:bitmapLayout,format:roll}]);
+    res=await runsRoute.POST(h.request('POST',{...guided,previewDigest}));
+    assert.equal(res.status,previewDigest==='stale'?409:201,JSON.stringify(await res.json()));
+    if (res.status===201) {
+      const saved=h.log.find(calls=>calls[0][0]==='insert').find(entry=>entry[0]==='values')[1][0];
+      assert.equal(saved.designSnapshot.template.elements[1].y,45);
+    }
+  }
   for (const test of [false,true]) {
     reset(kioskUser, (t,v)=>isKiosk(t,v) ?? (/FROM kiosk_designs k/.test(t) ? [{brands:[]}] : /WITH wanted/.test(t) ? [{id:'RID-1',sent:true}] : []));
     h.results.push([{template:layout,format:{type:'thermal',dpi:203,width:2,height:1}}]);

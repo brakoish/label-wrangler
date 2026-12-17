@@ -823,6 +823,7 @@ async function searchManifestDatabase(search: string) {
         OR (${digitSuffixPattern} <> '' AND regexp_replace(COALESCE(mp.label, ''), '[^0-9]', '', 'g') LIKE ${digitSuffixPattern})
         OR (${digitSuffix} <> '' AND mp.id::text = ${digitSuffix})
         OR (${digitSuffix} <> '' AND mp.metrc_package_id::text = ${digitSuffix})
+        OR b.name ILIKE ${pattern}
         OR mp.product_name ILIKE ${pattern}
         OR mi.item_name ILIKE ${pattern}
         OR mp.production_batch_number ILIKE ${pattern}
@@ -913,6 +914,10 @@ async function handleGET(request: NextRequest) {
 
   try {
     const databasePackages = await withinBudget(searchManifestDatabase(search), budget);
+    if (request.nextUrl.searchParams.get('suggest') === '1') {
+      // Defer the per-package lab and Retail ID requests until staff pick a tag.
+      return NextResponse.json({ packages: databasePackages ?? [], suggestions: true });
+    }
     if (databasePackages && databasePackages.length > 0) {
       return searchResult(await enrichWithManifestLabelData(databasePackages, { preferLabThc: isExactPackageSearch, budget }));
     }

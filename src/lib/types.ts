@@ -119,6 +119,11 @@ export interface TemplateElementBase {
   isStatic: boolean;    // true = fixed value, false = dynamic placeholder
   fieldName?: string;   // for dynamic elements — the key used in label filler
   hideInRuns?: boolean;  // legacy designer-level run visibility flag
+  // Optional second position on a kiosk label when the name or lot overflows.
+  longX?: number;
+  longY?: number;
+  longWidth?: number;
+  longHeight?: number;
   defaultValue?: string; // preview/placeholder value for dynamic fields
   prefix?: string;       // text before dynamic value (e.g. "SKU: ")
   suffix?: string;       // text after dynamic value (e.g. " oz")
@@ -126,6 +131,8 @@ export interface TemplateElementBase {
 
 // Text element
 export interface TextElement extends TemplateElementBase {
+  longCharWidth?: number;
+  longSingleLine?: boolean;
   type: "text";
   content: string;       // static text or default for dynamic
   fontSize: number;      // in points

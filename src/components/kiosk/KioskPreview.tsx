@@ -5,29 +5,54 @@ import { generateZPLWithImages } from '@/lib/zplGenerator';
 import { renderZplToDataUrl } from '@/lib/zplRenderClient';
 import { prepareRunPreview, type RunPreviewState } from '@/lib/runPreview';
 import type { LabelFormat, LabelTemplate } from '@/lib/types';
+import { designSampleValues } from '@/lib/sampleValues';
+import { editable } from '@/lib/kiosk/packaging';
+
+export type PreviewStatus = { ready: boolean; blocked?: boolean; digest?: string };
+type Proof = { proof: string; adjusted: boolean; digest?: string | null; warnings: { elementId: string }[] };
 
 /**
- * A real picture of a label filled with the product's details, drawn the way
- * New run draws its preview (the same printer code, rendered on this device).
+ * New bitmap labels use the server proof. Saved jobs use their frozen layout.
  * `lanes`: one set of values per label across the roll.
  */
-export function KioskPreview({ template, format, lanes, alt, className = '', onReady }: { template: LabelTemplate; format: LabelFormat; lanes: Array<Record<string, string>>; alt: string; className?: string; onReady?: (ready: boolean) => void }) {
-  const [result, setResult] = useState<{ key: string; state: RunPreviewState } | null>(null);
+export function KioskPreview({ template, format, lanes, alt, className = '', kiosk, onProof }: { template: LabelTemplate; format: LabelFormat; lanes: Array<Record<string, string>>; alt: string; className?: string; kiosk?: boolean; onProof?: (status: PreviewStatus) => void }) {
+  const [result, setResult] = useState<{ key: string; state: RunPreviewState; proof?: Proof } | null>(null);
   const key = JSON.stringify([template.id, template.updatedAt, format.id, lanes]);
-  useEffect(() => prepareRunPreview(
-    () => generateZPLWithImages(template, format, lanes.length > 1 ? lanes : lanes[0] ?? {}),
-    (zpl) => renderZplToDataUrl(zpl, format),
-    (state) => setResult({ key, state }),
-    // key stands for template, format and lanes.
+  useEffect(() => {
+    if (template.thermalRenderMode === 'bitmap-v1' && kiosk) {
+      const controller = new AbortController();
+      const samples = designSampleValues(template.elements);
+      const feed = lanes.map(row => Object.fromEntries(Object.entries(row).map(([k,v]) => [k, v.trim() ? v : samples[k] || ''])));
+      const timer = setTimeout(async () => {
+        try {
+          const res = await fetch('/api/thermal/render', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal, body: JSON.stringify({ template, format, feeds: [feed], kioskPreview: true }) });
+          if (!res.ok) throw new Error();
+          const proof: Proof = await res.json();
+          if (!controller.signal.aborted) setResult({ key, proof, state: { status: 'ready', url: proof.proof } });
+        } catch {
+          if (!controller.signal.aborted) setResult({ key, state: { status: 'error', message: 'Preview failed' } });
+        }
+      }, 150);
+      return () => { clearTimeout(timer); controller.abort(); };
+    }
+    return prepareRunPreview(
+      () => generateZPLWithImages(template, format, lanes.length > 1 ? lanes : lanes[0] ?? {}),
+      (zpl) => renderZplToDataUrl(zpl, format),
+      (state) => setResult({ key, state }),
+    );
+    // key stands for template, format and lanes. Saved print jobs use the original renderer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [key]);
+  }, [key, kiosk]);
   const state: RunPreviewState = result?.key === key ? result.state : { status: 'loading' };
-  useEffect(() => { onReady?.(state.status === 'ready'); }, [onReady, state.status]);
+  const proof = result?.key === key ? result.proof : undefined;
+  const blocked = !!proof && !proof.digest;
+  useEffect(() => { onProof?.({ ready: state.status === 'ready' && !blocked, blocked, digest: proof?.digest ?? undefined }); }, [onProof, state.status, blocked, proof?.digest]);
   const ratio = `${Math.max(0.1, format.width * Math.max(1, format.labelsAcross || 1))} / ${Math.max(0.1, format.height)}`;
   return (
+    <>
     <div className={`relative flex w-full items-center justify-center overflow-hidden rounded-lg bg-zinc-100 ${className}`} style={{ aspectRatio: ratio }}>
       {state.status === 'ready' && (
-        // A data URL drawn on this device.
         <img src={state.url} alt={alt} className="h-full w-full object-contain" draggable={false} />
       )}
       {state.status === 'loading' && <span className="absolute inset-0 animate-pulse bg-zinc-200" aria-label="Drawing the label…" role="img" />}
@@ -38,5 +63,11 @@ export function KioskPreview({ template, format, lanes, alt, className = '', onR
         </span>
       )}
     </div>
+    {proof?.adjusted && <p className="text-sm text-emerald-300">Adjusted for a long name or lot. Check the spacing.</p>}
+    {blocked && <p role="alert" className="text-sm text-amber-200">Draft only · Check {proof.warnings.map(w => {
+      const field = template.elements.find(e => e.id === w.elementId)?.fieldName;
+      return field ? editable[field] || field : 'fixed text';
+    }).join(', ') || 'the layout'}. This preview can’t print.</p>}
+    </>
   );
 }

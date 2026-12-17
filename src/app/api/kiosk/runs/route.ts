@@ -1,7 +1,8 @@
 import { retailHistory } from '@/lib/kiosk/history.server';
 import { manifestBrands } from '@/lib/kiosk/brands.server';
-import { gaps, inspectLabel, matchesBrand, orderUnits, prepareRows, type Packaging } from '@/lib/kiosk/packaging';
-import { cleanCategories } from '@/lib/kiosk/plan';
+import { gaps, inspectLabel, kioskRoll, matchesBrand, orderUnits, prepareRows, type Packaging } from '@/lib/kiosk/packaging';
+import { cleanCategories, kioskLabelValues } from '@/lib/kiosk/plan';
+import { kioskProof } from '@/lib/kiosk/proof.server';
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { body, json, browserFailure, OfficeError } from '@/lib/office/http';
@@ -62,9 +63,14 @@ export async function POST(req: Request) {
     }
     const design = await captureDesign(data.templateId);
     if (design.format.type !== 'thermal') throw new OfficeError('That label isn’t for the office label printer. Ask a manager.', 409);
+    if (!kioskRoll(design.format,brand) || (!kioskRoll(design.format,'') && !allowed[0].brands?.length &&
+      !kioskRoll(design.format,(await manifestBrands(packageKey))[0] ?? ''))) {
+      throw new OfficeError('Choose a roll available for this Manifest brand.',409);
+    }
     const packaging = data.packaging as Packaging;
     if (!packaging || !cleanCategories([packaging.category]).length || typeof packaging.inhaled !== 'boolean' ||
-      typeof packaging.tac !== 'boolean' || !Array.isArray(packaging.onPack) || packaging.onPack.some(k => typeof k !== 'string')) {
+      typeof packaging.tac !== 'boolean' || (packaging.mgG !== undefined && typeof packaging.mgG !== 'boolean') ||
+      (packaging.marketed !== undefined && typeof packaging.marketed !== 'boolean') || !Array.isArray(packaging.onPack) || packaging.onPack.some(k => typeof k !== 'string')) {
       throw new OfficeError('Check the packaging first.');
     }
     const info = inspectLabel(design.template);
@@ -84,6 +90,14 @@ export async function POST(req: Request) {
     }
     const filled = kioskRunData(design.template, prepared, quantity, design.format);
     if (!filled.ok) throw new OfficeError(filled.message, 400);
+    if (design.template.thermalRenderMode === 'bitmap-v1') {
+      const lanes = filled.sourceData.slice(0,design.format.labelsAcross || 1).map(row => kioskLabelValues(filled.fieldMappings, filled.staticValues, row));
+      const proof = await kioskProof(design.template, design.format, lanes);
+      if (!proof.bitmap.zpl || proof.bitmap.pixelDigest !== data.previewDigest) {
+        throw new OfficeError('The label no longer matches its preview. Review it again before printing.',409);
+      }
+      design.template = proof.template;
+    }
     const name = kioskRunName(productName || rows[0].itemName || rows[0].productName || '');
     // The same checks every new run passes (src/lib/validation.ts).
     validate({ name, templateId: data.templateId, staticValues: filled.staticValues, fieldMappings: filled.fieldMappings, dataSource: 'manifest', sourceData: filled.sourceData, mappedField: null, status: 'queued' }, 'run', true);
@@ -155,13 +169,14 @@ export async function GET(req: Request) {
       throw error;
     }
     if (rows.length) {
-      const eligible = await sql`SELECT r.id FROM runs r JOIN kiosk_designs d ON d.template_id=r.template_id
+      const eligible = await sql`SELECT r.id, r.design_snapshot->'format' AS format, r.design_snapshot->'kiosk'->>'brand' AS brand
+        FROM runs r JOIN kiosk_designs d ON d.template_id=r.template_id
         LEFT JOIN kiosk_runs k ON k.run_id=r.id
         LEFT JOIN kiosk_design_brands b ON b.template_id=d.template_id
         WHERE r.id=ANY(${rows.map(row => row.id)}::text[])
           AND (${product}='' OR coalesce(k.package_key,r.source_data->0->>'packageTag',r.source_data->0->>'tag')=${product})
           AND (coalesce(cardinality(b.brands),0)=0 OR r.design_snapshot->'kiosk'->>'brand'=ANY(b.brands))`;
-      const available = new Set(eligible.map(row => row.id));
+      const available = new Set(eligible.filter(row => row.format && kioskRoll(row.format, row.brand ?? '')).map(row => row.id));
       for (const row of rows) if (!available.has(row.id)) row.format_type = null;
     }
     const ids = rows.map((row) => row.id);
