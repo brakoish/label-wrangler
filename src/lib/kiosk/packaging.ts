@@ -59,8 +59,16 @@ export interface Packaging {
   inhaled: boolean;
   onPack: string[];
   tac: boolean;
+  notApplicable?: string[];
   marketed?: boolean;
   mgG?: boolean;
+}
+
+export const conditional = ['solvents', 'nutrition'];
+
+export function labelNeeds(pack: Packaging) {
+  return [...checklist(pack.category, pack.inhaled), ...(pack.marketed ? ['marketed'] : [])]
+    .filter(k => !pack.onPack.includes(k) && !(conditional.includes(k) && pack.notApplicable?.includes(k)));
 }
 
 export function gaps(info: ReturnType<typeof inspectLabel>, pack: Packaging) {
@@ -71,10 +79,7 @@ export function gaps(info: ReturnType<typeof inspectLabel>, pack: Packaging) {
   if (pack.inhaled && pack.mgG) {
     for (const k of ['thcMgG','cbdMgG', ...(pack.tac ? ['tacMgG'] : [])]) if (!info.columns.includes(k)) need.push(editable[k]);
   }
-  if (pack.marketed && !pack.onPack.includes('marketed') && !info.covers.includes('marketed')) need.push(packageFields.marketed);
-  for (const key of checklist(pack.category, pack.inhaled)) {
-    if (!pack.onPack.includes(key) && !info.covers.includes(key)) need.push(packageFields[key]);
-  }
+  for (const key of labelNeeds(pack)) if (!info.covers.includes(key)) need.push(packageFields[key]);
   return need;
 }
 
@@ -106,6 +111,7 @@ export function orderUnits(rows: Row[], used: string[]) {
 export interface PrintHistory {
   used: string[];
   pending: string[];
+  previous?: { templateId: string; formatId: string | null } | null;
   last: { templateId: string; packaging: Packaging } | null;
 }
 

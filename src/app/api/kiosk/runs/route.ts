@@ -1,6 +1,7 @@
+import { printedSpans } from '@/lib/runProgress';
 import { retailHistory } from '@/lib/kiosk/history.server';
 import { manifestProduct } from '@/lib/kiosk/brands.server';
-import { gaps, inspectLabel, kioskRoll, matchesBrand, orderUnits, prepareRows, type Packaging } from '@/lib/kiosk/packaging';
+import { conditional, gaps, inspectLabel, kioskRoll, matchesBrand, orderUnits, prepareRows, type Packaging } from '@/lib/kiosk/packaging';
 import { cleanCategories, kioskLabelValues } from '@/lib/kiosk/plan';
 import { kioskProof } from '@/lib/kiosk/proof.server';
 import { randomUUID } from 'node:crypto';
@@ -72,7 +73,10 @@ export async function POST(req: Request) {
     const packaging = data.packaging as Packaging;
     if (!packaging || !cleanCategories([packaging.category]).length || typeof packaging.inhaled !== 'boolean' ||
       typeof packaging.tac !== 'boolean' || (packaging.mgG !== undefined && typeof packaging.mgG !== 'boolean') ||
-      (packaging.marketed !== undefined && typeof packaging.marketed !== 'boolean') || !Array.isArray(packaging.onPack) || packaging.onPack.some(k => typeof k !== 'string')) {
+      (packaging.marketed !== undefined && typeof packaging.marketed !== 'boolean') ||
+      !Array.isArray(packaging.onPack) || packaging.onPack.some(k => typeof k !== 'string') ||
+      (packaging.notApplicable !== undefined && (!Array.isArray(packaging.notApplicable) ||
+        packaging.notApplicable.some(k => !conditional.includes(k) || packaging.onPack.includes(k))))) {
       throw new OfficeError('Check the packaging first.');
     }
     const info = inspectLabel(design.template);
@@ -128,7 +132,7 @@ export async function POST(req: Request) {
   } catch (error) { return browserFailure(error); }
 }
 
-interface ListRow { id: string; name: string; template_name: string | null; format_type: string | null; total_labels: number; status: string; created_at: string; stage: string | null; test_count: number | null; product_name: string | null; kiosk_at: string | null }
+interface ListRow { id: string; name: string; template_name: string | null; format_type: string | null; total_labels: number; printed_count: number; status: string; created_at: string; stage: string | null; test_count: number | null; product_name: string | null; kiosk_at: string | null }
 
 /**
  * GET ?product=KEY&name=ITEM: what's been run for a product (kiosk prints of
@@ -150,7 +154,7 @@ export async function GET(req: Request) {
     try {
       rows = (product
         ? await sql`SELECT r.id, r.name, coalesce(r.design_snapshot->'template'->>'name', t.name) AS template_name,
-            r.design_snapshot->'format'->>'type' AS format_type, r.total_labels, r.status, r.created_at,
+            r.design_snapshot->'format'->>'type' AS format_type, r.total_labels, r.printed_count, r.status, r.created_at,
             k.stage, coalesce((r.design_snapshot->'kiosk'->>'testCount')::int,k.test_count) AS test_count, k.product_name, k.created_at AS kiosk_at
           FROM runs r LEFT JOIN kiosk_runs k ON k.run_id=r.id LEFT JOIN templates t ON t.id=r.template_id
           WHERE r.id IN (
@@ -161,7 +165,7 @@ export async function GET(req: Request) {
           )
           ORDER BY r.created_at DESC LIMIT 20`
         : await sql`SELECT r.id, r.name, coalesce(r.design_snapshot->'template'->>'name', t.name) AS template_name,
-            r.design_snapshot->'format'->>'type' AS format_type, r.total_labels, r.status, r.created_at,
+            r.design_snapshot->'format'->>'type' AS format_type, r.total_labels, r.printed_count, r.status, r.created_at,
             k.stage, coalesce((r.design_snapshot->'kiosk'->>'testCount')::int,k.test_count) AS test_count, k.product_name, k.created_at AS kiosk_at
           FROM kiosk_runs k JOIN runs r ON r.id=k.run_id LEFT JOIN templates t ON t.id=r.template_id
           WHERE k.created_at > ${since.toISOString()}::timestamptz
@@ -170,6 +174,7 @@ export async function GET(req: Request) {
       if (isMissingTable(error)) throw new OfficeError('Kiosk mode isn’t set up yet. Ask a manager.', 409);
       throw error;
     }
+    const rolls = new Map<string, {width:number; height:number; shape?:string; labelsAcross?:number}>();
     if (rows.length) {
       const eligible = await sql`SELECT r.id, r.design_snapshot->'format' AS format, r.design_snapshot->'kiosk'->>'brand' AS brand, k.product_name
         FROM runs r JOIN kiosk_designs d ON d.template_id=r.template_id
@@ -178,13 +183,26 @@ export async function GET(req: Request) {
         WHERE r.id=ANY(${rows.map(row => row.id)}::text[])
           AND (${product}='' OR coalesce(k.package_key,r.source_data->0->>'packageTag',r.source_data->0->>'tag')=${product})
           AND (coalesce(cardinality(b.brands),0)=0 OR r.design_snapshot->'kiosk'->>'brand'=ANY(b.brands))`;
-      const available = new Set(eligible.filter(row => row.format && kioskRoll(row.format, row.brand ?? '', row.product_name ?? '')).map(row => row.id));
-      for (const row of rows) if (!available.has(row.id)) row.format_type = null;
+      for (const row of eligible) {
+        if (!row.format || !kioskRoll(row.format, row.brand ?? '', row.product_name ?? '')) continue;
+        const { width, height, shape, labelsAcross } = row.format;
+        rolls.set(row.id, { width, height, shape, labelsAcross });
+      }
     }
     const ids = rows.map((row) => row.id);
     const byRun = new Map<string, OfficeJobLike[]>();
+    const sent = new Map<string, { from: number; to: number }[]>();
     if (ids.length) {
-      const jobs = await officeSummaryQuery(sql, user.id, ids, [], []) as Array<Record<string, unknown>>;
+      const [jobs, events] = await Promise.all([
+        officeSummaryQuery(sql, user.id, ids, [], []),
+        sql`SELECT DISTINCT run_id, range_from, range_to FROM run_print_events
+            WHERE run_id=ANY(${ids}::text[]) AND event_type IN ('sent','confirmed')`,
+      ]);
+      for (const event of events) {
+        const spans = sent.get(event.run_id) ?? [];
+        spans.push({ from: Number(event.range_from), to: Number(event.range_to) });
+        sent.set(event.run_id, spans);
+      }
       for (const job of jobs) {
         const list = byRun.get(String(job.run_id)) ?? [];
         list.push({ ...(job.id ? { id: String(job.id), requestId: String(job.request_id) } : {}), from: Number(job.range_from), to: Number(job.range_to), state: String(job.state), review: job.review === true, reason: typeof job.reason === 'string' ? job.reason : null });
@@ -193,10 +211,14 @@ export async function GET(req: Request) {
     }
     return json({
       runs: rows.map((row) => {
-        const summary = officeDeliverySummary(byRun.get(row.id) ?? [], Number(row.total_labels));
+        const jobs = byRun.get(row.id) ?? [];
+        const summary = officeDeliverySummary(jobs, Number(row.total_labels));
+        // Older Manifest runs may only have progress and send events. Keep these out of the office resume plan.
+        const ranges = [...(sent.get(row.id) ?? []), ...jobs.filter(j => j.state === 'sent_to_printer' && !j.review)];
+        const sentCount = printedSpans(row.printed_count, ranges, row.total_labels).reduce((n, s) => n + s.to - s.from + 1, 0);
         return {
-          id: row.id, name: row.name, designName: row.template_name ?? '', thermal: row.format_type === 'thermal',
-          totalLabels: Number(row.total_labels), status: row.status, createdAt: row.kiosk_at ? new Date(row.kiosk_at).toISOString() : row.created_at,
+          id: row.id, name: row.name, designName: row.template_name ?? '', thermal: row.format_type === 'thermal' && rolls.has(row.id), roll: rolls.get(row.id),
+          sentCount, totalLabels: Number(row.total_labels), status: row.status, createdAt: row.kiosk_at ? new Date(row.kiosk_at).toISOString() : row.created_at,
           kiosk: row.stage ? { stage: row.stage, testCount: Number(row.test_count), productName: row.product_name ?? '' } : null,
           office: { sent: summary.sent, onTheWay: summary.onTheWay, failedLabels: summary.failedLabels, anySent: (byRun.get(row.id) ?? []).length > 0 },
         };

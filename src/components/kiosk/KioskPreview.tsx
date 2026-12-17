@@ -5,7 +5,6 @@ import { generateZPLWithImages } from '@/lib/zplGenerator';
 import { renderZplToDataUrl } from '@/lib/zplRenderClient';
 import { prepareRunPreview, type RunPreviewState } from '@/lib/runPreview';
 import type { LabelFormat, LabelTemplate } from '@/lib/types';
-import { designSampleValues } from '@/lib/sampleValues';
 import { editable } from '@/lib/kiosk/packaging';
 
 export type PreviewStatus = { ready: boolean; blocked?: boolean; digest?: string };
@@ -19,10 +18,10 @@ export function KioskPreview({ template, format, lanes, alt, className = '', kio
   const [result, setResult] = useState<{ key: string; state: RunPreviewState; proof?: Proof } | null>(null);
   const key = JSON.stringify([template.id, template.updatedAt, format.id, lanes]);
   useEffect(() => {
+    // A visible blank keeps the field's position without showing a plausible sample or template default.
+    const feed = kiosk ? lanes.map(row => Object.fromEntries(Object.entries(row).map(([k,v]) => [k, v.trim() ? v : '___']))) : lanes;
     if (template.thermalRenderMode === 'bitmap-v1' && kiosk) {
       const controller = new AbortController();
-      const samples = designSampleValues(template.elements);
-      const feed = lanes.map(row => Object.fromEntries(Object.entries(row).map(([k,v]) => [k, v.trim() ? v : samples[k] || ''])));
       const timer = setTimeout(async () => {
         try {
           const res = await fetch('/api/thermal/render', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -37,7 +36,7 @@ export function KioskPreview({ template, format, lanes, alt, className = '', kio
       return () => { clearTimeout(timer); controller.abort(); };
     }
     return prepareRunPreview(
-      () => generateZPLWithImages(template, format, lanes.length > 1 ? lanes : lanes[0] ?? {}),
+      () => generateZPLWithImages(template, format, feed.length > 1 ? feed : feed[0] ?? {}),
       (zpl) => renderZplToDataUrl(zpl, format),
       (state) => setResult({ key, state }),
     );
@@ -51,7 +50,7 @@ export function KioskPreview({ template, format, lanes, alt, className = '', kio
   const ratio = `${Math.max(0.1, format.width * Math.max(1, format.labelsAcross || 1))} / ${Math.max(0.1, format.height)}`;
   return (
     <>
-    <div className={`relative flex w-full items-center justify-center overflow-hidden rounded-lg bg-zinc-100 ${className}`} style={{ aspectRatio: ratio }}>
+    <div className={`relative flex w-full items-center justify-center overflow-hidden ${format.shape === 'circle' ? 'rounded-full' : 'rounded-lg'} bg-zinc-100 ${className}`} style={{ aspectRatio: ratio }}>
       {state.status === 'ready' && (
         <img src={state.url} alt={alt} className="h-full w-full object-contain" draggable={false} />
       )}

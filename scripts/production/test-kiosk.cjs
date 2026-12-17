@@ -124,6 +124,9 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   assert.equal(edited[0].netWeight, '3.5 g');
   assert.equal(units[0].productName, 'Blue Dream');
   const pack = { category:'Flower', inhaled:true, tac:true, onPack:checklist('Flower',true) };
+  const noSolvents = { ...pack, onPack: pack.onPack.filter(k => k !== 'solvents'), notApplicable: ['solvents'] };
+  assert.deepEqual(gaps(info,noSolvents), []);
+  assert.deepEqual(gaps(info,{...noSolvents,onPack:noSolvents.onPack.filter(k => k !== 'warnings'),notApplicable:['solvents','warnings']}), ['Required warnings']);
   assert.deepEqual(gaps(info, {...pack,mgG:true}), ['THC mg/g','CBD mg/g','TAC mg/g']);
   assert.ok(!pack.onPack.includes('terpenes'));
   assert.ok(!checklist('Edible',false).includes('terpenes'));
@@ -309,6 +312,18 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   reset(kioskUser, (t, v) => isKiosk(t, v) ?? []);
   res = await runsRoute.GET(new Request('https://example.test/api/kiosk/runs?since=2026-11-16T00:00:00.000Z'));
   assert.deepEqual(await res.json(), { runs: [] });
+  reset(kioskUser, (t,v) => isKiosk(t,v) ?? (
+    /FROM runs r LEFT JOIN kiosk_runs/.test(t) ? [
+      {id:'legacy',total_labels:250,printed_count:250,status:'completed'},
+      {id:'mixed',total_labels:10,printed_count:3,status:'draft'},
+    ] : /FROM run_print_events/.test(t) ? [
+      {run_id:'legacy',range_from:1,range_to:250},
+      {run_id:'mixed',range_from:3,range_to:5},
+    ] : /office_jobs/.test(t) ? [{run_id:'mixed',range_from:5,range_to:7,state:'sent_to_printer'}] : []));
+  res = await runsRoute.GET(new Request('https://example.test/api/kiosk/runs?product=jar'));
+  const past = (await res.json()).runs;
+  assert.deepEqual(past.map(r => r.sentCount), [250,7], 'combine progress, send events and office jobs without double counting');
+  assert.equal(past[1].office.sent,3,'keep actual office progress separate for resuming');
   reset(kioskUser, (t, v) => isKiosk(t, v) ?? (/FROM kiosk_runs k JOIN runs/.test(t) ? missing() : []));
   res = await runsRoute.GET(new Request('https://example.test/api/kiosk/runs'));
   assert.equal(res.status, 409);
