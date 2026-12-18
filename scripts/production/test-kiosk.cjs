@@ -254,7 +254,7 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   // Status and the navigation hint.
   reset(kioskUser, (t, v) => isKiosk(t, v) ?? []);
   let res = await statusRoute.GET(h.request('GET'));
-  assert.deepEqual(await res.json(), { ready: true, kiosk: true, preview: false, canEdit: false, canPrint: true, username: 'kiosk' });
+  assert.deepEqual(await res.json(), { ready: true, kiosk: true, preview: false, canEdit: false, canPrint: true, username: 'kiosk', admin: false });
   assert.equal(jar.get(server.KIOSK_HINT_COOKIE), '1', 'a kiosk browser gets the hint');
   // Previously sent designs may guide a different product, never its packaging or IDs.
   reset(kioskUser, (t, v) => isKiosk(t, v) ?? (t.includes('WITH sends') ? [
@@ -278,7 +278,7 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   reset(owner, () => missing());
   res = await statusRoute.GET(h.request('GET'));
   assert.equal(res.status, 200, 'the app keeps working before setup');
-  assert.deepEqual(await res.json(), { ready: false, kiosk: false, preview: false, canEdit: true, canPrint: true, username: 'owner' });
+  assert.deepEqual(await res.json(), { ready: false, kiosk: false, preview: false, canEdit: true, canPrint: true, username: 'owner', admin: true });
 
   // Designs: before setup the switch is hidden (ready false), nothing breaks.
   reset(owner, () => missing());

@@ -67,6 +67,11 @@ Poll `GET /v13/deployments/{id}?teamId=...` until `readyState=READY`.
 
 ---
 
+## Agent access keys
+
+- An admin makes, sees and revokes keys at **Agent access** (`/agent-access`). Only a SHA-256 of each key is stored (`office_agent_keys`, from `scripts/agent-keys/schema.sql`, applied once by hand).
+- A key is used by the agent connector only: `POST /api/mcp` with `Authorization: Bearer lwk_…`, or `POST /api/mcp/lwk_…` for apps that can't send a header (the key then appears in request logs). Tools: search_products, list_designs, list_runs, preview_run, create_run (queued or draft). A key can't print, edit, delete or reach any other route; cookie sign-in and the Pi station routes are unchanged.
+
 ## Engineering Rules (locked in by Will)
 
 1. Don't assume. Surface tradeoffs.

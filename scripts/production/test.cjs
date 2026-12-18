@@ -49,6 +49,7 @@ for(const file of [
  'scripts/production/test-run-reprints.cjs',
  'scripts/production/test-run-layout.cjs',
  'scripts/production/test-kiosk.cjs',
+ 'scripts/production/test-agent-keys.cjs',
  'scripts/production/test-round-labels.cjs',
  'scripts/production/test-select-search.cjs',
  'scripts/thermal/test-designer.cjs',

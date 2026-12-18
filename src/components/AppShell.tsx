@@ -40,6 +40,7 @@ export function AppShell({ children, headerAction, beforeLeave }: AppShellProps)
   const isRuns = pathname === '/' || pathname === '/runs' || pathname.startsWith('/runs');
   const isDesigner = pathname === '/designer' || pathname.startsWith('/designer');
   const isFormats = pathname === '/formats' || pathname.startsWith('/formats');
+  const isAgentAccess = pathname === '/agent-access';
   useRegisterShell();
   const banners = useShellBanners();
   // The kiosk account sees only the kiosk: its nav has nothing else, and any
@@ -115,6 +116,7 @@ export function AppShell({ children, headerAction, beforeLeave }: AppShellProps)
     { href: '/runs', label: 'Runs', active: isRuns },
     { href: '/designer', label: 'Designs', active: isDesigner },
     { href: '/formats', label: 'Label sizes', active: isFormats },
+    ...(kioskStatus?.admin ? [{ href: '/agent-access', label: 'Agent access', active: isAgentAccess }] : []),
     ...(kioskPreview ? [{ href: '/kiosk', label: 'Switch to Kiosk', active: false }] : []),
   ];
 

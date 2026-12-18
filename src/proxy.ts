@@ -13,4 +13,4 @@ export function proxy(req: NextRequest) {
   }
   return NextResponse.next();
 }
-export const config={matcher:['/','/runs/:path*','/designer/:path*','/formats/:path*','/nabis/:path*','/kiosk','/kiosk/:path*']};
+export const config={matcher:['/','/runs/:path*','/designer/:path*','/formats/:path*','/nabis/:path*','/kiosk','/kiosk/:path*','/agent-access']};
