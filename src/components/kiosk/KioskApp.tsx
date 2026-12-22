@@ -10,17 +10,18 @@ import { friendlyError } from '@/lib/userMessages';
 import type { LabelFormat, LabelTemplate } from '@/lib/types';
 import type { KioskDesignsAnswer, KioskRunListItem } from '@/lib/kiosk/types';
 import {
-  KIOSK_TEST_LABELS, KIOSK_CATEGORIES, kioskDesignCheck, kioskDesignProblem, kioskLabelValues, kioskTestCount,
+  KIOSK_RUN_LIMIT, KIOSK_TEST_LABELS, KIOSK_CATEGORIES, kioskDesignCheck, kioskDesignProblem, kioskLabelValues, kioskTestCount,
   packageKey, parseQuantity, plainCategory, productCategory, type KioskCategory, type KioskDesignCheck,
 } from '@/lib/kiosk/plan';
-import { checklist, conditional, labelNeeds, editable, gaps, inspectLabel, kioskLayout, kioskRoll, labelFieldError, matchesBrand, orderUnits, packageFields, prepareRows, type Packaging, type PrintHistory } from '@/lib/kiosk/packaging';
+import { checklist, conditional, labelNeeds, editable, gaps, inspectLabel, kioskLayout, kioskRoll, labelFieldError, matchesBrand, orderUnits, packageFields, prepareRows, servingAmount, type Packaging, type PrintHistory } from '@/lib/kiosk/packaging';
 import { KioskPreview, type PreviewStatus } from './KioskPreview';
+import { idCounts, printBreakdown, rankDesign } from '@/lib/kiosk/recommendations';
 import { KioskPrinter, type KioskPrintJob } from './KioskPrinter';
 import { signOutEverywhere, useKioskStatus } from './useKioskStatus';
 
 
 
-interface Product { key: string; rows: Record<string, string>[]; name: string; category: KioskCategory | null; rawCategory: string }
+interface Product { key: string; rows: Record<string, string>[]; name: string; category: KioskCategory | null; rawCategory: string; counts?: ReturnType<typeof idCounts>; noIds?: boolean }
 interface KioskDesign { template: LabelTemplate; format: LabelFormat }
 type Step = 'start' | 'design' | 'print';
 
@@ -186,7 +187,7 @@ function StartStep({ query, setQuery, onPick, onOpenRun, refreshKey }: {
   const [loadingTag, setLoadingTag] = useState('');
   const request = useRef<AbortController | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const search = useCallback(async (suggest: boolean, tag?: string) => {
+  const search = useCallback(async (suggest: boolean, tag?: string, checkOnly = false) => {
     clearTimeout(timer.current);
     const q = tag || query.trim();
     if (q.length < 2) { setError('Type at least 2 characters.'); return; }
@@ -206,10 +207,32 @@ function StartStep({ query, setQuery, onPick, onOpenRun, refreshKey }: {
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key)!.push(row);
       }
-      const matches = Array.from(groups, ([key, list]) => ({ key, rows: list, name: nameOf(list[0]), category: productCategory(list[0]), rawCategory: String(list[0].category ?? '') }));
-      if (tag) {
-        if (!matches[0]?.rows.some(row => row.retailId)) throw new Error('No Retail IDs found for that package. Check the tag or try again.');
+      const matches: Product[] = Array.from(groups, ([key, list]) => ({ key, rows: list, name: nameOf(list[0]), category: productCategory(list[0]), rawCategory: String(list[0].category ?? '') }));
+      if (tag && !matches[0]?.rows.some(row => row.retailId)) {
+        if (!data.detailsIncomplete && !data.error) setProducts(prev => prev.map(p => p.key === tag ? {...p,noIds:true} : p));
+        throw new Error(data.detailsIncomplete || data.error ? 'Couldn’t verify Retail IDs. Try this tag again.' : 'No Retail IDs found for that package. Check the tag or try again.');
+      }
+      if (tag && !checkOnly) {
         return matches[0];
+      }
+      if (!suggest) {
+        const ids = rows.map(row => row.retailId).filter(Boolean);
+        if (ids.length && ids.length <= KIOSK_RUN_LIMIT) {
+          const response = await fetch('/api/kiosk/history', {method:'POST', signal:controller.signal,
+            headers:{'Content-Type':'application/json'}, body:JSON.stringify({ids,countsOnly:true})});
+          if (response.ok) {
+            const {used,pending} = await response.json();
+            for (const p of matches) {
+              const found = p.rows.map(r => r.retailId).filter(Boolean);
+              if (found.length) p.counts = idCounts(found,used,pending);
+            }
+          } else setError('Couldn’t check print history. Select a package to retry.');
+        }
+        if (controller.signal.aborted) return;
+      }
+      if (tag) {
+        setProducts(prev => prev.map(p => p.key === tag ? matches[0] : p));
+        return;
       }
       setProducts(matches);
       setSearched(q);
@@ -248,12 +271,12 @@ function StartStep({ query, setQuery, onPick, onOpenRun, refreshKey }: {
               const row = p.rows[0];
               const batch = row.batchNumber || row.batch;
               const tag = row.packageTag || row.tag;
-              const qty = p.rows.length > 1 ? String(p.rows.length) : String(row.quantity ?? '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
-              const unit = p.rows.length > 1 || !row.unitOfMeasure || /^each$/i.test(row.unitOfMeasure) ? (qty === '1' ? 'unit' : 'units') : row.unitOfMeasure;
+              const qty = String(row.quantity ?? '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+              const unit = !row.unitOfMeasure || /^each$/i.test(row.unitOfMeasure) ? (qty === '1' ? 'unit' : 'units') : row.unitOfMeasure;
               const facts = [row.brandName, p.rawCategory ? plainCategory(p.rawCategory) : '', qty && `${qty} ${unit}`].filter(Boolean);
               return (
-                <li key={p.key}>
-                  <button type="button" disabled={searching} onClick={() => void pick(p)} className="card flex w-full items-center gap-4 p-4 text-left transition-colors hover:border-amber-500/60 focus-visible:border-amber-500">
+                <li key={p.key} className="card flex flex-col justify-between overflow-hidden">
+                  <button type="button" disabled={searching} onClick={() => void pick(p)} className="flex w-full flex-1 items-center gap-4 p-4 text-left hover:bg-white/5">
                     <Package className="size-8 shrink-0 text-amber-400" aria-hidden="true" />
                     <span className="min-w-0 flex-1">
                       <span className="block text-xl font-medium text-zinc-100">{p.name}{loadingTag === p.key && ' · Loading…'}</span>
@@ -261,11 +284,17 @@ function StartStep({ query, setQuery, onPick, onOpenRun, refreshKey }: {
                       <span className="mt-2 flex flex-wrap gap-x-4 break-all text-base">
                         {batch && <strong>Batch {batch}</strong>}
                         {row.lotNumber && row.lotNumber !== batch && <strong>Lot {row.lotNumber}</strong>}
-                        {tag && <span className="text-zinc-400">Tag {tag.slice(0,-6)}<strong className="text-amber-200">{tag.slice(-6)}</strong></span>}
+                        {tag && <span className="text-zinc-400">Tag {tag.slice(0,-8)}<strong className="font-mono text-lg text-amber-200">{tag.slice(-8)}</strong></span>}
                       </span>
                     </span>
                     <ChevronRight className="size-7 shrink-0 text-zinc-500" aria-hidden="true" />
                   </button>
+                  {p.counts ? <p className="px-4 pb-3 text-sm" role="status">
+                    <strong className={p.counts.fresh ? 'text-emerald-300' : 'text-amber-200'}>{p.counts.fresh} unused IDs</strong> · {p.counts.repeats} previously sent{p.counts.pending > 0 && ' · ' + p.counts.pending + ' pending'}
+                  </p> : <button type="button" className="min-h-11 border-t border-zinc-800 px-4 text-left text-sm text-amber-200 hover:bg-white/5"
+                    disabled={searching} onClick={() => void search(false,p.key,true)}>
+                    {p.noIds ? 'No Retail IDs found · Check again' : 'Check Retail IDs'}<span className="sr-only"> for {p.name} · {tag?.slice(-8)}</span>
+                  </button>}
                 </li>
               );
             })}
@@ -381,6 +410,12 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
   const [size, setSize] = useState('All');
   const [design, setDesign] = useState<KioskDesign | null>(null);
   const [alternative, setAlternative] = useState<KioskDesign | null>(null);
+  const [quantityText, setQuantityText] = useState('');
+  const [testFirst, setTestFirst] = useState(false);
+  const [fit, setFit] = useState<Record<string,boolean>>({});
+  const recordFit = useCallback((id: string, ok: boolean) => {
+    setFit(prev => prev[id] === ok ? prev : {...prev,[id]:ok});
+  }, []);
   const first = product.rows[0];
   const brand = first.brandName || '';
   const category = product.category ?? 'Other';
@@ -407,11 +442,12 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
     const pending = new Set(history.pending);
     return orderUnits(product.rows.filter(row => !pending.has(row.retailId)), history.used);
   }, [history, product]);
-  const used = new Set(history?.used);
-  const fresh = units.filter(row => !used.has(row.retailId)).length;
+  const counts = useMemo(() => idCounts(product.rows.map(r => r.retailId || ''), history?.used || [], history?.pending || []), [product,history]);
+  const fresh = counts.fresh;
   const lastId = history?.previous?.templateId ?? history?.last?.templateId;
   const related = history?.byCategory?.[pack.category];
-  const relatedLabel = `Last used for ${brand} ${pack.category.toLowerCase()}`;
+  const relatedLabel = related?.product === product.name ? 'Previously used for this product' : `Previously used for ${brand} ${pack.category.toLowerCase()}`;
+  const sample = useMemo(() => prepareRows(units.slice(0,1),edits)[0], [units,edits]);
   const catalog = useMemo(() => (answer?.designs ?? []).filter(d => kioskRoll(d.format, brand, product.name) && matchesBrand(answer?.brands?.[d.template.id], brand)).map(original => {
     const d = { ...original, template: kioskLayout(original.template, pack) };
     const info = inspectLabel(d.template);
@@ -419,11 +455,17 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
     const id = d.template.id;
     const match = !answer?.categories[id]?.length || answer.categories[id].includes(pack.category);
     const repeated = info.covers.filter(k => pack.onPack.includes(k)).length;
-    const score = missing.length * 100 + (id === lastId ? -50 : id === related?.templateId ? -25 : 0) + (match ? 0 : 10) +
-      (info.tac === pack.tac ? 0 : 5) + repeated + (d.template.thermalRenderMode === 'bitmap-v1' ? 0 : 1);
-    return { d, id, info, missing, score };
+    const inputs = info.columns.filter(k => labelFieldError(k,sample?.[k]));
+    const style = { shape: d.format.shape, width: Math.max(d.format.width,d.format.height), height: Math.min(d.format.width,d.format.height),
+      vertical: info.vertical, tac: info.tac, mg: info.columns.includes('thcMgG'), processor: info.covers.includes('processor'), weight: info.covers.includes('netWeight') };
+    const long = (sample?.lotNumber?.length || 0) > 22 || (sample?.productName?.length || 0) > 50;
+    const rank = {style, history:related, exact:id === lastId, related:id === related?.templateId,
+      missing:missing.length, inputs:inputs.length, long,
+      penalty:(match ? 0 : 10) + (info.tac === pack.tac ? 0 : 5) + repeated +
+        (info.image && id !== related?.templateId ? 30 : 0) + (d.template.thermalRenderMode === 'bitmap-v1' ? 0 : 1) };
+    return { d, id, info, missing, inputs, rank };
   })
-    .sort((a,b) => a.score - b.score), [answer, pack, lastId, related, brand, product.name]);
+    .sort((a,b) => rankDesign(a.rank) - rankDesign(b.rank)), [answer, pack, lastId, related, brand, product.name, sample]);
   const uncovered = [...new Set(catalog.flatMap(c => c.missing))].filter(k => catalog.every(c => c.missing.includes(k)));
   const last = catalog.find(c => c.id === lastId);
   const sizes = [...new Set(['2 × 1','1.5 × 0.5', ...catalog.map(c => sizeOf(c.d))])];
@@ -433,8 +475,12 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
   const matchingSizes = sizes.filter(s => fitting.some(c => sizeOf(c.d) === s));
   const relatedDesign = catalog.find(c => c.id === related?.templateId);
   const brandHint = related && <div className="rounded-lg bg-zinc-900 px-4 py-3">
-    <p className="font-medium text-amber-200">{relatedLabel} · {designTitle(related.design)}{relatedDesign && ' · ' + sizeOf(relatedDesign.d)}</p>
-    <p className="text-sm text-zinc-300">{related.product}{!relatedDesign && ' · This design is unavailable for this product in Kiosk.'}</p>
+    <p className="font-medium text-amber-200">{relatedLabel}{related.style && ' · ' + sizeOf({format:related.style})}</p>
+    <p className="text-sm text-zinc-300">{related.product} · {designTitle(related.design)}{!relatedDesign && ' (past design)'}</p>
+    {step === 0 && !history?.last && related.packaging && related.checklistSource &&
+      <button type="button" className="mt-3 text-left text-sm underline" onClick={() => setPack(related.packaging!)}>
+        Review packaging from {related.checklistSource}
+      </button>}
   </div>;
   const needed = labelNeeds(pack).map(k => packageFields[k]).filter(field => !uncovered.includes(field));
   const area = (d: KioskDesign) => d.format.width * d.format.height;
@@ -447,8 +493,13 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
     .sort((a,b) => area(a.d) - area(b.d) || Number(b.info.vertical === source.vertical) - Number(a.info.vertical === source.vertical))
     : catalog.filter(c => size === 'All' || sizeOf(c.d) === size);
   const matches = candidates.filter(c => !c.missing.length);
+  const finished = matches.every(c => fit[c.id] !== undefined);
+  // Reorder once after proofing so cards don't move under a user's pointer as each image loads.
+  const ranked = finished ? [...candidates].sort((a,b) =>
+    rankDesign({...a.rank,blocked:fit[a.id] === false}) - rankDesign({...b.rank,blocked:fit[b.id] === false})) : candidates;
+  const best = finished && ranked.find(c => !c.missing.length && fit[c.id]);
   const suggest = (d: KioskDesign) => { setAlternative(d); setSize(sizeOf(d)); go(1); };
-  const change = (field: string, value: string) => setEdits(prev => ({ ...prev, [field]: value }));
+  const change = (field: string, value: string) => { setFit({}); setEdits(prev => ({ ...prev, [field]: value })); };
   const choose = (d: KioskDesign) => { setDesign(d); go(2); };
   const historyList = <RunList title="Previous runs for this product" empty="No previous runs found." query={`product=${encodeURIComponent(product.key)}&name=${encodeURIComponent(product.name)}`} onOpenRun={onOpenRun} />;
   return (
@@ -463,7 +514,7 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
       {(!history || !answer) && !error && !problem && <p role="status">Checking designs and print history…</p>}
       {history && answer && <>
         <p className="text-base text-zinc-300">
-          <strong className={fresh ? 'text-emerald-300' : 'text-amber-200'}>{fresh} unused Retail IDs</strong> · {history.used.length} previously sent
+          <strong className={fresh ? 'text-emerald-300' : 'text-amber-200'}>{fresh} unused Retail IDs</strong> · {counts.repeats} previously sent
           {history.pending.length > 0 && ` · ${history.pending.length} pending, set aside`}
           {!fresh && units.length > 0 && <span className="text-amber-200"> · Replacements only</span>}
         </p>
@@ -474,6 +525,7 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
               <h1 className="text-2xl font-semibold">What’s already on the package?</h1>
               <p className="text-zinc-400">Check only what you see on the package. Leave anything the sticker needs to add unchecked.</p>
               {history.last && <p className="rounded-lg bg-amber-400/10 px-4 py-3 text-amber-100">{pack.category === history.last.packaging.category ? 'Last packaging loaded. Verify it for this batch.' : 'Previous category differs. Check this package.'} {last && last.id === history.last.templateId && 'Last design · ' + designTitle(last.d.template.name)}</p>}
+              {pack === related?.packaging && <p role="status" className="text-amber-200">Loaded from {related.checklistSource}. Verify every item against this package.</p>}
               <div className="grid gap-2 sm:grid-cols-2">
                 {[...checklist(pack.category, pack.inhaled), ...(pack.marketed ? ['marketed'] : [])].map(key => {
                   const checked = pack.onPack.includes(key);
@@ -515,7 +567,7 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
               {['brandName','productName'].map(k => <label key={k} className="block">{editable[k]}<input className="field mt-1" value={edits[k]} onChange={e => change(k,e.target.value)} /></label>)}
               <label className="flex items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-amber-400" checked={pack.tac} onChange={e => setPack({ ...pack, tac:e.target.checked })} />Include total active cannabinoids (TAC)</label>
               {pack.inhaled && <label className="flex items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-amber-400" checked={!!pack.mgG} onChange={e => setPack({ ...pack, mgG:e.target.checked })} />Include milligrams per gram (mg/g)</label>}
-              <button type="button" className="btn btn-primary kiosk-btn w-full" disabled={!units.length || !edits.brandName.trim() || !edits.productName.trim()} onClick={() => { setAlternative(null); setSize('All'); go(1); }}>Choose size and design <ChevronRight className="size-5" /></button>
+              <button type="button" className="btn btn-primary kiosk-btn w-full" disabled={!units.length || !edits.brandName.trim() || !edits.productName.trim()} onClick={() => { setFit({}); setAlternative(null); setSize('All'); go(1); }}>Choose size and design <ChevronRight className="size-5" /></button>
               {last && !last.missing.length && answer.ids.includes(last.id) && <button type="button" className="btn btn-secondary kiosk-btn w-full" disabled={!units.length || !edits.brandName.trim() || !edits.productName.trim()} onClick={() => { setSize(sizeOf(last.d)); choose(last.d); }}>Use last design</button>}
             </section>
           </div>
@@ -523,38 +575,44 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
         </>}
         {step === 1 && <>
           <h1 className="text-2xl font-semibold">Choose a design</h1>
-          {!alternative && brandHint}
+          {!alternative && (best ? <div className="rounded-lg bg-emerald-400/10 px-4 py-3" role="status">
+            <p className="font-medium text-emerald-200">{best.inputs.length ? 'Closest match' : 'Recommended'} · {designTitle(best.d.template.name)} · {sizeOf(best.d)}</p>
+            <p className="text-sm text-zinc-200">{best.id === lastId ? 'Used for this product.' : related ? 'Based on ' + related.product + ' and your checklist.' : 'Based on your checklist.'} {best.inputs.length ? 'Verify the missing details before printing.' : 'Check the preview and roll.'}</p>
+          </div> : brandHint)}
           <div className="flex flex-wrap gap-2" role="group" aria-label="Label sizes in inches">
             {['All',...sizes].map(s => <button type="button" key={s} aria-pressed={!alternative && s === size} className={`btn kiosk-btn ${!alternative && s === size ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setAlternative(null); setSize(s); }}>{s === 'All' ? 'All sizes' : s}{s.includes('×') && '″'}{s === previousRoll && ' · Last used'}</button>)}
           </div>
           {!alternative && <p className="text-zinc-300">{candidates.length} {candidates.length === 1 ? 'design' : 'designs'} · {matches.length} {matches.length === 1 ? 'matches' : 'match'} your checklist</p>}
-          {alternative && <p role="status">Alternatives to {alternative.template.name} · Same roll first, then larger rolls. Check the preview before choosing.</p>}
+          {alternative && <p role="status">Alternatives to {alternative.template.name} · Check the roll and preview before choosing.</p>}
           {size && !matches.length && <p role="status" className="text-amber-200">No complete match. {catalog.some(c => !c.missing.length && sizeOf(c.d) !== size)
             ? 'Try ' + [...new Set(catalog.filter(c => !c.missing.length && sizeOf(c.d) !== size).map(c => sizeOf(c.d)))].join(' or ') + ' to cover the checklist.'
             : 'Check the missing items below against the package.'}
             <button type="button" className="ml-3 underline" onClick={() => go(0)}>Review checklist</button></p>}
           <ul className={candidates.length === 1 ? "mx-auto grid max-w-2xl" : "grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3"}>
-            {candidates.map(({ d, id, info, missing }) => {
+            {ranked.map(({ d, id, info, missing, inputs:missingValues }) => {
               const rows = prepareRows(units.slice(0,d.format.labelsAcross || 1), edits);
               const check = kioskDesignCheck(d.template, rows, d.format);
-              const missingValues = info.columns.filter(k => labelFieldError(k,rows[0]?.[k]));
               return <li key={id} className="card flex min-w-0 flex-col gap-3 p-4">
                 {alternative && <strong className="text-amber-300">{sizeOf(d) === size ? 'Same roll' : 'Larger roll'}</strong>}
                 <p className="text-sm text-zinc-400">{sizeOf(d)}{d.format.shape !== 'circle' && (info.vertical ? ' · Vertical' : ' · Horizontal')}</p>
                 {missingValues.length > 0 && <p className="text-sm text-amber-200">Needs input · {missingValues.map(k => editable[k] || k).join(', ')}</p>}
-                <KioskPreview template={d.template} format={d.format} lanes={laneValues(check,rows,d.format.labelsAcross || 1)} alt={d.template.name} kiosk />
+                <KioskPreview template={d.template} format={d.format} lanes={laneValues(check,rows,d.format.labelsAcross || 1)} alt={d.template.name} kiosk onFit={recordFit} vertical={info.vertical} />
                 <h2 className="text-lg font-semibold">{designTitle(d.template.name)}</h2>
                 <p className="text-sm text-zinc-300">{[info.tac ? 'TAC + THC + CBD' : 'THC + CBD', ...(info.columns.includes('thcMgG') ? ['mg/g'] : []), ...info.covers.map(k => k === 'processor' ? 'Processor' : packageFields[k])].join(' · ')}</p>
                 {id === lastId ? <span className="text-amber-300">Last used for this product</span>
                   : id === related?.templateId && <span className="text-amber-300">{relatedLabel}</span>}
                 {info.image && <p className="text-amber-200">Check the fixed artwork for this brand.</p>}
-                {missing.length ? <p className="text-sm text-amber-200">Missing · {missing.join(', ')}</p> : <p className="text-sm text-emerald-300">Matches your checklist</p>}
+                {missing.length ? <p className="text-sm text-amber-200">Missing · {missing.join(', ')}</p> :
+                  fit[id] === undefined ? <p className="text-sm text-zinc-400">Checking fit…</p> :
+                  fit[id] === false ? <p className="text-sm text-amber-200">Preview only · Needs a fix</p> :
+                  !missingValues.length && <p className="text-sm text-emerald-300">{best && best.id === id ? 'Recommended · Ready to review' : 'Ready to review'}</p>}
                 <button type="button" disabled={!!missing.length} className="btn btn-primary kiosk-btn mt-auto" onClick={() => choose(d)}>{missing.length ? 'Doesn’t cover checklist' : 'Review this design'}</button>
               </li>;
             })}
           </ul>
         </>}
-        {step === 2 && design && <QuantityStep printerName={printerName} suggest={suggest} product={product} design={design} units={units} fresh={fresh} packaging={pack} edits={edits} change={change} onStarted={onStarted} />}
+        {step === 2 && design && <QuantityStep printerName={printerName} suggest={suggest} product={product} design={design} units={units} fresh={fresh} packaging={pack} edits={edits} change={change} onStarted={onStarted}
+          text={quantityText} setText={setQuantityText} testFirst={testFirst} setTestFirst={setTestFirst} />}
       </>}
     </div>
   );
@@ -562,20 +620,19 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
 
 // --- 3. How many ------------------------------------------------------------------
 
-function QuantityStep({ suggest, product, design, units, fresh, packaging, edits, change, onStarted, printerName }: {
+function QuantityStep({ suggest, product, design, units, fresh, packaging, edits, change, onStarted, printerName, text, setText, testFirst, setTestFirst }: {
+  text:string; setText:(value:string)=>void; testFirst:boolean; setTestFirst:(value:boolean)=>void;
   printerName?: string;
   suggest: (d: KioskDesign) => void; product: Product; design: KioskDesign; units: Product['rows']; fresh: number; packaging: Packaging;
   edits: Record<string,string>; change: (field: string, value: string) => void; onStarted: (job: KioskPrintJob) => void;
 }) {
-  const [testFirst, setTestFirst] = useState(false);
   const [proof, setProof] = useState<PreviewStatus>({ ready: false });
   const ready = proof.ready;
   const info = inspectLabel(design.template);
   const prepared = useMemo(() => prepareRows(units, edits), [units, edits]);
-  const inputs = [...new Set(info.columns.filter(k => !['retailId','brandName','productName'].includes(k) && units.some(row => labelFieldError(k,row[k]))))];
+  const inputs = [...new Set(info.columns.filter(k => !['retailId','brandName','productName'].includes(k) && units.some(row => labelFieldError(k,k==='servingSize' ? servingAmount(row[k]) : row[k]))))];
   const issues = Object.fromEntries(inputs.map(k => [k, labelFieldError(k,edits[k])]));
   const incomplete = !edits.productName.trim() || inputs.some(k => issues[k]);
-  const [text, setText] = useState('');
   const [touched, setTouched] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
@@ -585,6 +642,7 @@ function QuantityStep({ suggest, product, design, units, fresh, packaging, edits
   const overUnits = check.perUnit && parsed.value !== null && parsed.value > check.units;
   const problem = parsed.error || (overUnits ? `This label has a code that’s different on every unit. This product has ${check.units.toLocaleString('en-US')} unit${check.units === 1 ? '' : 's'}, so print up to ${check.units.toLocaleString('en-US')}.` : '');
   const quantity = problem ? null : parsed.value;
+  const split = printBreakdown(quantity || 0,fresh);
   const test = quantity ? kioskTestCount(quantity, across) : Math.min(KIOSK_TEST_LABELS, check.perUnit ? check.units : KIOSK_TEST_LABELS);
   const picks = [12, 24, 48, 100].filter((n) => !check.perUnit || n <= check.units);
   const start = async (event?: React.FormEvent) => {
@@ -611,7 +669,7 @@ function QuantityStep({ suggest, product, design, units, fresh, packaging, edits
       <form onSubmit={start} className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="card space-y-3 p-4">
           {incomplete && <p className="text-amber-200" role="status">Check {[...(!edits.productName.trim() ? ['Product name'] : []), ...inputs.filter(k => issues[k]).map(k => editable[k] || k)].join(', ')} before printing.</p>}
-          <KioskPreview template={design.template} format={design.format} lanes={laneValues(check, prepared, across)} onProof={setProof} kiosk alt={`Picture of the ${design.template.name} label for ${product.name}`} />
+          <KioskPreview template={design.template} format={design.format} lanes={laneValues(check, prepared, across)} onProof={setProof} kiosk vertical={info.vertical} alt={`Picture of the ${design.template.name} label for ${product.name}`} />
           <p className="text-xl font-medium">{designTitle(design.template.name)}</p>
           <p className="text-base text-zinc-400">{sizeOf(design)}{design.format.shape !== 'circle' && (info.vertical ? ' · Vertical' : ' · Horizontal')}</p>
           {info.fixed && <p className="whitespace-pre-line text-sm text-zinc-300">Verify fixed text · {info.fixed}</p>}
@@ -647,7 +705,10 @@ function QuantityStep({ suggest, product, design, units, fresh, packaging, edits
               <button type="button" className={`btn ${parsed.value === check.units ? 'btn-primary' : 'btn-secondary'} kiosk-btn`} aria-pressed={parsed.value === check.units} onClick={() => { setText(String(check.units)); setTouched(true); }}>All {check.units.toLocaleString('en-US')} units</button>
             )}
           </div>
-          {quantity && quantity > fresh && <p role="status" className="text-amber-200">Reprinting {quantity-fresh} previously sent Retail IDs. Use these only as replacements.</p>}
+          {quantity && <p role="status" className={split.repeats ? 'text-amber-200' : 'text-emerald-200'}>
+            {split.fresh.toLocaleString('en-US')} new · {split.repeats.toLocaleString('en-US')} {split.repeats === 1 ? 'replacement' : 'replacements'}
+            {split.repeats > 0 && ' · Use repeats only to replace previously sent labels.'}
+          </p>}
           {(!quantity || quantity > test) && <label className="flex cursor-pointer items-center gap-3"><input className="size-5 accent-amber-400" type="checkbox" checked={testFirst} onChange={e => setTestFirst(e.target.checked)} />Test the first {labels(test)} before continuing</label>}
           <p id="kiosk-qty-help" className={`text-lg ${(touched || text) && problem ? 'text-red-300' : 'text-zinc-400'}`} role={(touched || text) && problem ? 'alert' : undefined}>
             {problem && (touched || text) ? problem : testFirst && quantity && quantity > test ? `Print ${test} now. Check them, then approve the remaining ${quantity - test}.`
@@ -656,7 +717,7 @@ function QuantityStep({ suggest, product, design, units, fresh, packaging, edits
           {error && <p role="alert" className="text-lg text-red-300">{error}</p>}
           <button type="submit" className="btn btn-primary kiosk-btn w-full" disabled={starting || !ready || incomplete || !check.usable || !quantity}>
             <PrinterIcon className="size-6" aria-hidden="true" />
-            {starting ? 'Starting…' : testFirst && quantity && quantity > test ? `Print a test of ${test}` : quantity ? `Print ${labels(quantity)}` : 'Print'}
+            {starting ? 'Starting…' : testFirst && quantity && quantity > test ? `Print a test of ${test}` : quantity ? `${split.fresh ? 'Print' : 'Reprint'} ${labels(quantity)}` : 'Print'}
           </button>
         </div>
       </form>

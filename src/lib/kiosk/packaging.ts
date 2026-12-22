@@ -1,5 +1,6 @@
 import type { LabelFormat, LabelTemplate, TextElement } from '../types';
 import { kioskMappings, type KioskCategory } from './plan';
+import type { DesignHistory } from './recommendations';
 
 type Row = Record<string, string>;
 type Layout = Pick<LabelTemplate, 'elements'>;
@@ -163,13 +164,18 @@ export function gaps(info: ReturnType<typeof inspectLabel>, pack: Packaging) {
   return need;
 }
 
+export function servingAmount(source = '') {
+  if (/^1 (each|serving)$/i.test(source)) return '';
+  // The declared dose in parentheses is not a lab potency result.
+  return source.replace(/^(\d*\.?\d+\s*(?:g|ml))\s*\(\d*\.?\d+\s*mg\s*THC\)$/i,'$1');
+}
+
 export function prepareRows(rows: Row[], edits: Row): Row[] {
   const typed = Object.fromEntries(Object.entries(edits).filter(([k,v]) => Object.hasOwn(editable,k) && typeof v === 'string').map(([k,v]) => [k,v.trim()]));
   return rows.map(row => {
     const next = { ...row, ...typed };
     next.productName = (next.productName || next.itemName || '').trim();
-    // The package search can supply these placeholders without a measured serving size.
-    if (/^1 (each|serving)$/i.test(next.servingSize)) next.servingSize = '';
+    if (!typed.servingSize && next.servingSize) next.servingSize = servingAmount(next.servingSize);
     return next;
   });
 }
@@ -190,7 +196,7 @@ export function orderUnits(rows: Row[], used: string[]) {
 export interface PrintHistory {
   used: string[];
   pending: string[];
-  byCategory?: Partial<Record<KioskCategory, { templateId: string; design: string; product: string }>>;
+  byCategory?: Partial<Record<KioskCategory, DesignHistory>>;
   previous?: { templateId: string; formatId: string | null } | null;
   last: { templateId: string; packaging: Packaging } | null;
 }

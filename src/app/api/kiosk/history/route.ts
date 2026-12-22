@@ -6,17 +6,24 @@ import { brandHistory, retailHistory } from '@/lib/kiosk/history.server';
 export async function POST(req: Request) {
   try {
     await requireKiosk(req);
-    const { ids, product, brand } = await body(req, 4_000_000);
-    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string') || typeof product !== 'string' || typeof brand !== 'string') {
+    const { ids, product, brand, countsOnly } = await body(req, 4_000_000);
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) throw new OfficeError('Check the Retail IDs.');
+    if (countsOnly === true) {
+      const {used,pending} = await retailHistory(ids);
+      return json({used,pending});
+    }
+    if (typeof product !== 'string' || typeof brand !== 'string') {
       throw new OfficeError('Pick a Manifest product first.');
     }
     const sql = officeSql();
     const [history, byCategory, [last]] = await Promise.all([
       retailHistory(ids),
-      brandHistory(brand),
+      brandHistory(brand, product),
       sql`SELECT k.template_id AS "templateId", r.design_snapshot->'kiosk'->'packaging' AS packaging
         FROM kiosk_runs k JOIN runs r ON r.id=k.run_id
-        WHERE k.stage <> 'stopped' AND k.product_name=${product}
+        WHERE k.stage='approved' AND k.product_name=${product}
+          AND (r.printed_count>0 OR EXISTS (SELECT 1 FROM run_print_events e WHERE e.run_id=r.id AND e.event_type IN ('sent','confirmed'))
+            OR EXISTS (SELECT 1 FROM office_requests o JOIN office_jobs j ON j.request_id=o.id WHERE o.run_id=r.id AND j.state='sent_to_printer'))
           AND r.design_snapshot->'kiosk'->>'brand'=${brand}
           AND r.design_snapshot->'kiosk'->'packaging' IS NOT NULL
         ORDER BY k.created_at DESC LIMIT 1`,
