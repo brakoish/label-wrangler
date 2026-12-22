@@ -1,4 +1,4 @@
-import type { LabelFormat, LabelTemplate } from '../types';
+import type { LabelFormat, LabelTemplate, TextElement } from '../types';
 import { kioskMappings, type KioskCategory } from './plan';
 
 type Row = Record<string, string>;
@@ -66,6 +66,86 @@ export interface Packaging {
 
 export const conditional = ['solvents', 'nutrition'];
 
+// Build the same per-run layout for the design cards, proof and saved print snapshot.
+export function kioskLayout(template: LabelTemplate, pack: Packaging): LabelTemplate {
+  const weight = template.elements.find((e): e is TextElement => e.type === 'text' && !e.isStatic && e.fieldName === 'netWeight');
+  if (!weight || template.thermalRenderMode !== 'bitmap-v1') return template;
+  const needsWeight = !pack.onPack.includes('netWeight');
+  const elements = template.elements.filter(e => needsWeight || e !== weight);
+  // Only these two bitmap layouts reserve space beside the QR for serving details.
+  const tall = weight.id === 'fit-17-7';
+  if (pack.inhaled || (!tall && weight.id !== 'fit-15-9') ||
+      elements.some(e => e.fieldName === 'servingSize' || e.fieldName === 'servingCount')) {
+    return needsWeight ? template : { ...template, elements };
+  }
+  const size = !pack.onPack.includes('servingSize');
+  const count = !pack.onPack.includes('servingCount');
+  const details: TextElement[] = [];
+  const detail = (fieldName: string, prefix: string, suffix: string, x: number, y: number, width: number, height: number) => {
+    details.push({ ...weight, id: 'kiosk-' + fieldName, fieldName, content: '', prefix, suffix,
+      x, y, width, height, charWidth: .7, fontSize: 7, minFontSize: 5.5, zIndex: template.elements.length + details.length });
+  };
+  if (tall) {
+    // Rotated text extends left from x. Keep the full 99-dot QR and both footers clear.
+    if (size) detail('servingSize','Serving: ','',201,11,181,24);
+    const stack = [needsWeight && 'netWeight', count && 'servingCount', 'expirationDate'].filter(Boolean);
+    const step = Math.floor(98 / stack.length);
+    if (count) detail('servingCount','',' serv/pkg',174-step*stack.indexOf('servingCount'),11,80,step-1);
+    const adjusted = elements.map(e => {
+      if (e.type !== 'text' || !e.fieldName) return e;
+      if (size) {
+        const row = ['thcMgPackage','thcMgServing','cbdMgPackage','cbdMgServing'].indexOf(e.fieldName);
+        if (row >= 0) return { ...e, x:320-23*row, height:21 };
+        if (e.fieldName === 'lotNumber') return { ...e, x:227, height:25 };
+      }
+      const i = stack.indexOf(e.fieldName);
+      return i < 0 ? e : { ...e, x:174-step*i, height:step-1 };
+    });
+    return { ...template, elements: [...adjusted, ...details] };
+  }
+  if (size) detail('servingSize','Serving: ','',11,121,count ? 160 : 268,16);
+  if (count) detail('servingCount','',' serv/pkg',size ? 174 : 11,121,size ? 105 : 268,16);
+  const adjusted = elements.map(e => {
+    if (details.length && e.id === 'fit-15-1') return { ...e, y:63 };
+    if (e.type !== 'text' || !e.fieldName) return e;
+    if (e.fieldName === 'expirationDate' && !needsWeight) {
+      return { ...e, x:11, width:268, textAlign:'left' as const, y:details.length ? 139 : 136, height:18 };
+    }
+    if (!details.length) return e;
+    if (e.fieldName === 'productName') return { ...e, height:32 };
+    if (e.fieldName === 'lotNumber') return { ...e, y:44 };
+    if (e.fieldName === 'expirationDate' || e === weight) return { ...e, y:139, height:18, minFontSize:5.5 };
+    if (/^(tac|thc|cbd)Mg(Package|Serving)$/.test(e.fieldName)) {
+      return { ...e, y:e.fieldName.startsWith('tac') ? 66 : e.fieldName.startsWith('thc') ? 84 : 102, height:18 };
+    }
+    return e;
+  });
+  return { ...template, elements: [...adjusted, ...details] };
+}
+
+export function labelFieldError(key: string, value = ''): string {
+  const v = value.trim();
+  if (!v) return 'Enter a verified value.';
+  if (/^(thc|cbd|tac)(Percent|MgG|MgServing|MgPackage)$/.test(key)) {
+    if (!/^(?:\d+\.?\d*|\.\d+)$/.test(v) || !Number.isFinite(Number(v))) return 'Use a number of 0 or more, without units.';
+    if (key.endsWith('Percent') && Number(v) > 100) return 'Enter a percentage from 0 to 100.';
+    if (key.endsWith('MgG') && Number(v) > 1000) return 'Enter 0 to 1,000 mg/g.';
+  }
+  if (key === 'servingCount' && (!/^\d+(?:\.0+)?$/.test(v) || !Number.isSafeInteger(Number(v)) || Number(v) < 1)) {
+    return 'Enter a whole number of servings, at least 1.';
+  }
+  if (key === 'netWeight' || key === 'servingSize') {
+    const amount = v.match(/^(\d*\.?\d+)(?:\/([1-9]\d*))?\s*(.+)$/);
+    const unit = amount?.[3] ?? '';
+    const measured = /^(mg|g|kg|grams?|oz|lb|ml|l|fl\.?\s*oz\.?|ct|count|pieces?|pcs?|units?)$/i.test(unit);
+    const serving = key === 'servingSize' && /^(?:gumm(?:y|ies)|churros?|bites?|drops?|squares?|cookies?|tbsp|tsp|capsules?|chews?|slices?|sprays?|puffs?|pieces?|tablespoons?|teaspoons?|mints?|cand(?:y|ies)|lozenges?|tablets?|chips?|bars?)(?:\s*\(\d*\.?\d+\s*(?:mg|g|ml)\))?$/i.test(unit);
+    if (!amount || !Number.isFinite(Number(amount[1])) || Number(amount[1]) <= 0 || !(measured || serving)) {
+      return key === 'netWeight' ? 'Include a positive amount and unit, like 3.5 g or 10 ct.' : 'Use a serving amount, like 1 gummy or 5 mL.';
+    }
+  }
+  return '';
+}
+
 export function labelNeeds(pack: Packaging) {
   return [...checklist(pack.category, pack.inhaled), ...(pack.marketed ? ['marketed'] : [])]
     .filter(k => !pack.onPack.includes(k) && !(conditional.includes(k) && pack.notApplicable?.includes(k)));
@@ -88,6 +168,8 @@ export function prepareRows(rows: Row[], edits: Row): Row[] {
   return rows.map(row => {
     const next = { ...row, ...typed };
     next.productName = (next.productName || next.itemName || '').trim();
+    // The package search can supply these placeholders without a measured serving size.
+    if (/^1 (each|serving)$/i.test(next.servingSize)) next.servingSize = '';
     return next;
   });
 }

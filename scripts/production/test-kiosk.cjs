@@ -143,7 +143,34 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   assert.ok(!pack.onPack.includes('marketed'));
   assert.ok(gaps(info, {...pack,marketed:true}).some(f=>f.includes('marketed')));
   assert.deepEqual(gaps(info, {...pack,marketed:true,onPack:[...pack.onPack,'marketed']}),[]);
-  const { kioskRoll } = require('../../src/lib/kiosk/packaging.ts');
+  const { kioskRoll, labelFieldError, kioskLayout } = require('../../src/lib/kiosk/packaging.ts');
+  assert.equal(prepareRows([{servingSize:'1 Each'}],{})[0].servingSize,'');
+  assert.equal(prepareRows([{servingSize:'1 serving'}],{servingSize:'1 gummy'})[0].servingSize,'1 gummy');
+  for (const [field, bad, good] of [
+    ['cbdMgPackage','abc','0'], ['cbdMgServing','-1','0.25'], ['thcPercent','101','35.5'],
+    ['tacMgG','1001','412.3'], ['thcMgPackage','1e3','100'], ['netWeight','?','3.5 g'],
+    ['netWeight','0 g','12 fl oz'], ['netWeight','20','10 ct'], ['servingSize','1 serving','1 gummy'],
+    ['servingSize','1 Each','1/2 piece'], ['servingSize','-5 ml','5 mL'], ['servingCount','2.5','10'],
+    ['servingCount','0','1'],
+  ]) {
+    assert.ok(labelFieldError(field,bad), field + ' rejects ' + bad);
+    assert.equal(labelFieldError(field,good), '', field + ' accepts ' + good);
+  }
+  const edible = {category:'Edible',inhaled:false,tac:false,onPack:[]};
+  for (const vertical of [false,true]) {
+    const weight = text('netWeight',{id:vertical?'fit-17-7':'fit-15-9',rotation:vertical?90:0});
+    const base = {thermalRenderMode:'bitmap-v1',elements:[weight,text('expirationDate'),text('thcMgServing')]};
+    const fields = ['servingSize','servingCount','netWeight'];
+    for(let mask=0;mask<8;mask++){
+      const onPack=fields.filter((_,i)=>mask & (1<<i));
+      const fitted=kioskLayout(base,{...edible,onPack});
+      const cols=inspectLabel(fitted).columns;
+      for(const key of fields) assert.equal(cols.includes(key),!onPack.includes(key),key);
+      assert.ok(cols.includes('expirationDate') && cols.includes('thcMgServing'));
+      assert.equal(new Set(fitted.elements.map(e=>e.id)).size,fitted.elements.length);
+      assert.equal(base.elements.length,3);
+    }
+  }
   const { kioskProof } = require('../../src/lib/kiosk/proof.server.ts');
   const roll = { type:'thermal', width:2, height:1, dpi:203 };
   const responsive = { thermalRenderMode:'bitmap-v1', elements:[
@@ -372,6 +399,36 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
 
   const guided = { ...kioskRun, rows: units.map(r=>({...r,brandName:'North',thcPercent:'30',cbdPercent:'0',tacPercent:'32',netWeight:'3.5g'})), packaging:pack,
     edits:{expirationDate:'12/01/27'}, quantity:4, selected:['RID-2','RID-3','RID-4','RID-5'] };
+  const edibleLayout = { thermalRenderMode:'bitmap-v1', elements:[
+    {...responsive.elements[0],width:380},
+    {...responsive.elements[1],x:296,y:75},
+    ...['thcMgPackage','thcMgServing','cbdMgPackage','cbdMgServing','expirationDate','netWeight'].map((fieldName,i) =>
+      ({...responsive.elements[0],id:fieldName==='netWeight'?'fit-15-9':fieldName,fieldName,x:i%2?11:158,width:120})),
+  ]};
+  const ediblePack = {...edible,onPack:checklist('Edible',false).filter(k=>!['servingSize','servingCount'].includes(k))};
+  const edibleEdits = {...guided.edits,thcMgPackage:'100',thcMgServing:'10',cbdMgPackage:'0',cbdMgServing:'0',servingCount:'10',servingSize:'1 gummy'};
+  const ediblePreview = await kioskProof(kioskLayout(edibleLayout,ediblePack),roll,[{...guided.rows[1],...edibleEdits}]);
+  assert.ok(ediblePreview.bitmap.zpl);
+  for (const servingCount of ['0','10']) {
+    reset(kioskUser, (t,v)=>isKiosk(t,v) ?? (/FROM kiosk_designs k/.test(t) ? [{brands:[]}] : /WITH wanted/.test(t) ? [{id:'RID-1',sent:true}] : []));
+    h.results.push([{template:edibleLayout,format:roll}]);
+    res=await runsRoute.POST(h.request('POST',{...guided,packaging:ediblePack,edits:{...edibleEdits,servingCount},previewDigest:ediblePreview.bitmap.pixelDigest}));
+    assert.equal(res.status,servingCount==='0'?400:201,JSON.stringify(await res.json()));
+    if (res.status===201) {
+      const saved=h.log.find(calls=>calls[0][0]==='insert').find(entry=>entry[0]==='values')[1][0];
+      assert.equal(saved.sourceData[0].servingSize,'1 gummy');
+      assert.equal(saved.sourceData[0].servingCount,'10');
+      assert.equal(saved.sourceData[0].netWeight,undefined);
+      assert.deepEqual(saved.designSnapshot.template.elements,ediblePreview.template.elements);
+    }
+  }
+  for (const edits of [{cbdPercent:'abc'}, {thcPercent:'-1'}, {netWeight:'?'}]) {
+    reset(kioskUser, (t,v)=>isKiosk(t,v) ?? (/FROM kiosk_designs k/.test(t) ? [{brands:[]}] : /WITH wanted/.test(t) ? [{id:'RID-1',sent:true}] : []));
+    h.results.push([{template:layout,format:{type:'thermal',dpi:203,width:2,height:1}}]);
+    res=await runsRoute.POST(h.request('POST',{...guided,packaging:{...pack,onPack:pack.onPack.filter(k=>k!=='netWeight')},edits:{...guided.edits,...edits}}));
+    assert.equal(res.status,400);
+    assert.ok(!h.log.some(calls=>calls[0][0]==='insert'));
+  }
   reset(kioskUser, (t,v)=>isKiosk(t,v) ?? (/FROM kiosk_designs k/.test(t) ? [{brands:['Other']}] : []));
   res = await runsRoute.POST(h.request('POST', {...guided,edits:{brandName:'Other'}}));
   assert.equal(res.status,409,'changing printed brand cannot unlock a restricted design');

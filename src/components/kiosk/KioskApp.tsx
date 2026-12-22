@@ -13,7 +13,7 @@ import {
   KIOSK_TEST_LABELS, KIOSK_CATEGORIES, kioskDesignCheck, kioskDesignProblem, kioskLabelValues, kioskTestCount,
   packageKey, parseQuantity, plainCategory, productCategory, type KioskCategory, type KioskDesignCheck,
 } from '@/lib/kiosk/plan';
-import { checklist, conditional, labelNeeds, editable, gaps, inspectLabel, kioskRoll, matchesBrand, orderUnits, packageFields, prepareRows, type Packaging, type PrintHistory } from '@/lib/kiosk/packaging';
+import { checklist, conditional, labelNeeds, editable, gaps, inspectLabel, kioskLayout, kioskRoll, labelFieldError, matchesBrand, orderUnits, packageFields, prepareRows, type Packaging, type PrintHistory } from '@/lib/kiosk/packaging';
 import { KioskPreview, type PreviewStatus } from './KioskPreview';
 import { KioskPrinter, type KioskPrintJob } from './KioskPrinter';
 import { signOutEverywhere, useKioskStatus } from './useKioskStatus';
@@ -412,7 +412,8 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
   const lastId = history?.previous?.templateId ?? history?.last?.templateId;
   const related = history?.byCategory?.[pack.category];
   const relatedLabel = `Last used for ${brand} ${pack.category.toLowerCase()}`;
-  const catalog = useMemo(() => (answer?.designs ?? []).filter(d => kioskRoll(d.format, brand, product.name) && matchesBrand(answer?.brands?.[d.template.id], brand)).map(d => {
+  const catalog = useMemo(() => (answer?.designs ?? []).filter(d => kioskRoll(d.format, brand, product.name) && matchesBrand(answer?.brands?.[d.template.id], brand)).map(original => {
+    const d = { ...original, template: kioskLayout(original.template, pack) };
     const info = inspectLabel(d.template);
     const missing = gaps(info, pack);
     const id = d.template.id;
@@ -536,11 +537,11 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
             {candidates.map(({ d, id, info, missing }) => {
               const rows = prepareRows(units.slice(0,d.format.labelsAcross || 1), edits);
               const check = kioskDesignCheck(d.template, rows, d.format);
-              const missingValues = info.columns.filter(k => !rows[0]?.[k]?.trim());
+              const missingValues = info.columns.filter(k => labelFieldError(k,rows[0]?.[k]));
               return <li key={id} className="card flex min-w-0 flex-col gap-3 p-4">
                 {alternative && <strong className="text-amber-300">{sizeOf(d) === size ? 'Same roll' : 'Larger roll'}</strong>}
                 <p className="text-sm text-zinc-400">{sizeOf(d)}{d.format.shape !== 'circle' && (info.vertical ? ' · Vertical' : ' · Horizontal')}</p>
-                {missingValues.length > 0 && <p className="text-sm text-amber-200">Blank fields · Enter {missingValues.map(k => editable[k] || k).join(', ')} before printing.</p>}
+                {missingValues.length > 0 && <p className="text-sm text-amber-200">Needs input · {missingValues.map(k => editable[k] || k).join(', ')}</p>}
                 <KioskPreview template={d.template} format={d.format} lanes={laneValues(check,rows,d.format.labelsAcross || 1)} alt={d.template.name} kiosk />
                 <h2 className="text-lg font-semibold">{designTitle(d.template.name)}</h2>
                 <p className="text-sm text-zinc-300">{[info.tac ? 'TAC + THC + CBD' : 'THC + CBD', ...(info.columns.includes('thcMgG') ? ['mg/g'] : []), ...info.covers.map(k => k === 'processor' ? 'Processor' : packageFields[k])].join(' · ')}</p>
@@ -571,8 +572,9 @@ function QuantityStep({ suggest, product, design, units, fresh, packaging, edits
   const ready = proof.ready;
   const info = inspectLabel(design.template);
   const prepared = useMemo(() => prepareRows(units, edits), [units, edits]);
-  const inputs = [...new Set(info.columns.filter(k => !['retailId','brandName','productName'].includes(k) && units.some(row => !row[k]?.trim())))];
-  const incomplete = !edits.productName.trim() || inputs.some(k => !edits[k]?.trim());
+  const inputs = [...new Set(info.columns.filter(k => !['retailId','brandName','productName'].includes(k) && units.some(row => labelFieldError(k,row[k]))))];
+  const issues = Object.fromEntries(inputs.map(k => [k, labelFieldError(k,edits[k])]));
+  const incomplete = !edits.productName.trim() || inputs.some(k => issues[k]);
   const [text, setText] = useState('');
   const [touched, setTouched] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -608,7 +610,7 @@ function QuantityStep({ suggest, product, design, units, fresh, packaging, edits
 
       <form onSubmit={start} className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="card space-y-3 p-4">
-          {incomplete && <p className="text-amber-200" role="status">Blank fields · Enter {[...(!edits.productName.trim() ? ['Product name'] : []), ...inputs.filter(k => !edits[k]?.trim()).map(k => editable[k] || k)].join(', ')} before printing.</p>}
+          {incomplete && <p className="text-amber-200" role="status">Check {[...(!edits.productName.trim() ? ['Product name'] : []), ...inputs.filter(k => issues[k]).map(k => editable[k] || k)].join(', ')} before printing.</p>}
           <KioskPreview template={design.template} format={design.format} lanes={laneValues(check, prepared, across)} onProof={setProof} kiosk alt={`Picture of the ${design.template.name} label for ${product.name}`} />
           <p className="text-xl font-medium">{designTitle(design.template.name)}</p>
           <p className="text-base text-zinc-400">{sizeOf(design)}{design.format.shape !== 'circle' && (info.vertical ? ' · Vertical' : ' · Horizontal')}</p>
@@ -619,7 +621,11 @@ function QuantityStep({ suggest, product, design, units, fresh, packaging, edits
           <label className="block">Printed product name<input className="field mt-1" value={edits.productName} onChange={e => change('productName',e.target.value)} required /></label>
           {inputs.length > 0 && <p className="text-amber-200">Fill in missing details for this run. Use verified values.</p>}
           <div className="grid gap-3 sm:grid-cols-2">{inputs.map(k => <label key={k}>{editable[k] || k}
-            <input className="field mt-1" value={edits[k] ?? ''} onChange={e => change(k,e.target.value)} required />
+            <input className="field mt-1" value={edits[k] ?? ''} onChange={e => change(k,e.target.value)} required
+              inputMode={k === 'servingCount' ? 'numeric' : /Percent|Mg/.test(k) ? 'decimal' : 'text'}
+              placeholder={k === 'netWeight' ? 'e.g. 3.5 g' : k === 'servingSize' ? 'e.g. 1 gummy' : k === 'servingCount' ? 'e.g. 10' : undefined}
+              aria-invalid={!!issues[k] && !!edits[k]} />
+            {issues[k] && edits[k] && <span className="block text-sm text-red-300">{issues[k]}</span>}
           </label>)}</div>
           {proof.blocked && <button type="button" className="btn btn-secondary kiosk-btn" onClick={() => suggest(design)}>Find another design</button>}
           {!incomplete && !ready && !proof.blocked && <p role="status" className="text-sm text-amber-200">A preview is required. If it doesn’t fit, shorten the product name or choose a larger label.</p>}

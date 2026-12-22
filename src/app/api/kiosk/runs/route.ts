@@ -1,7 +1,7 @@
 import { printedSpans } from '@/lib/runProgress';
 import { retailHistory } from '@/lib/kiosk/history.server';
 import { manifestProduct } from '@/lib/kiosk/brands.server';
-import { conditional, gaps, inspectLabel, kioskRoll, matchesBrand, orderUnits, prepareRows, type Packaging } from '@/lib/kiosk/packaging';
+import { conditional, editable, gaps, inspectLabel, kioskLayout, kioskRoll, labelFieldError, matchesBrand, orderUnits, prepareRows, type Packaging } from '@/lib/kiosk/packaging';
 import { cleanCategories, kioskLabelValues } from '@/lib/kiosk/plan';
 import { kioskProof } from '@/lib/kiosk/proof.server';
 import { randomUUID } from 'node:crypto';
@@ -79,6 +79,7 @@ export async function POST(req: Request) {
         packaging.notApplicable.some(k => !conditional.includes(k) || packaging.onPack.includes(k))))) {
       throw new OfficeError('Check the packaging first.');
     }
+    design.template = kioskLayout(design.template, packaging);
     const info = inspectLabel(design.template);
     const missing = gaps(info, packaging);
     if (missing.length) throw new OfficeError('This design is missing ' + missing.join(', ') + '.');
@@ -91,8 +92,12 @@ export async function POST(req: Request) {
     }
     if (!(data.edits as Record<string,string>)?.productName?.trim() && !chosen[0].productName?.trim()) throw new OfficeError('Enter a product name.');
     const prepared = prepareRows(chosen, (data.edits ?? {}) as Record<string, string>);
-    if (prepared.some(row => !row.brandName?.trim() || info.columns.some(c => !row[c]?.trim()))) {
-      throw new OfficeError('Fill in the missing label details before printing.');
+    for (const row of prepared) {
+      if (!row.brandName?.trim()) throw new OfficeError('Enter a brand.');
+      for (const key of info.columns) {
+        const issue = labelFieldError(key, row[key]);
+        if (issue) throw new OfficeError((editable[key] || key) + ' · ' + issue);
+      }
     }
     const filled = kioskRunData(design.template, prepared, quantity, design.format);
     if (!filled.ok) throw new OfficeError(filled.message, 400);

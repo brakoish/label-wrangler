@@ -17,6 +17,7 @@ type ManifestPackage = {
   sourceBatchNumbers?: string | null;
   sourceHarvestName?: string | null;
   quantity?: number | string | null;
+  netWeight?: string | null;
   unitOfMeasure?: string | null;
   packagedDate?: string | null;
   manufacturedDate?: string | null;
@@ -316,6 +317,7 @@ function normalizePackage(pkg: ManifestPackage) {
     batchNumber: cleanText(pkg.batchNumber) || batch,
     sourceBatchNumbers: cleanText(pkg.sourceBatchNumbers),
     brandName: cleanText(pkg.brandName),
+    netWeight: cleanText(pkg.netWeight),
     quantity: pkg.quantity == null ? '' : String(pkg.quantity),
     unitOfMeasure,
     packagedDate: cleanDate(pkg.packagedDate) || cleanDate(pkg.manufacturedDate),
