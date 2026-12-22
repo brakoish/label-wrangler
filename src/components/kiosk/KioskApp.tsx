@@ -534,7 +534,7 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
             <button type="button" className="ml-3 underline" onClick={() => go(0)}>Review checklist</button></p>}
           <ul className={candidates.length === 1 ? "mx-auto grid max-w-2xl" : "grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3"}>
             {candidates.map(({ d, id, info, missing }) => {
-              const rows = prepareRows(d.template, units.slice(0,d.format.labelsAcross || 1), edits);
+              const rows = prepareRows(units.slice(0,d.format.labelsAcross || 1), edits);
               const check = kioskDesignCheck(d.template, rows, d.format);
               const missingValues = info.columns.filter(k => !rows[0]?.[k]?.trim());
               return <li key={id} className="card flex min-w-0 flex-col gap-3 p-4">
@@ -570,7 +570,7 @@ function QuantityStep({ suggest, product, design, units, fresh, packaging, edits
   const [proof, setProof] = useState<PreviewStatus>({ ready: false });
   const ready = proof.ready;
   const info = inspectLabel(design.template);
-  const prepared = useMemo(() => prepareRows(design.template, units, edits), [design, units, edits]);
+  const prepared = useMemo(() => prepareRows(units, edits), [units, edits]);
   const inputs = [...new Set(info.columns.filter(k => !['retailId','brandName','productName'].includes(k) && units.some(row => !row[k]?.trim())))];
   const incomplete = !edits.productName.trim() || inputs.some(k => !edits[k]?.trim());
   const [text, setText] = useState('');

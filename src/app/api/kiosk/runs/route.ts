@@ -90,7 +90,7 @@ export async function POST(req: Request) {
       throw new OfficeError('Retail ID history changed. Select the product again to refresh the preview.', 409);
     }
     if (!(data.edits as Record<string,string>)?.productName?.trim() && !chosen[0].productName?.trim()) throw new OfficeError('Enter a product name.');
-    const prepared = prepareRows(design.template, chosen, (data.edits ?? {}) as Record<string, string>);
+    const prepared = prepareRows(chosen, (data.edits ?? {}) as Record<string, string>);
     if (prepared.some(row => !row.brandName?.trim() || info.columns.some(c => !row[c]?.trim()))) {
       throw new OfficeError('Fill in the missing label details before printing.');
     }

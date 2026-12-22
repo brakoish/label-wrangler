@@ -122,8 +122,14 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   assert.equal(info.tac, true);
   assert.ok(info.covers.includes('processor') && info.covers.includes('netWeight'));
   assert.equal(inspectLabel({elements:[{type:'qr',isStatic:true,content:'https://example.com'}]}).retail, false);
-  const edited = prepareRows(layout, units, {brandName:'North', productName:'Dream',netWeight:'3.5 g',retailId:'fake'});
-  assert.equal(edited[0].productName, 'North Dream');
+  const branded = [
+    {brandName:'Green Boys',productName:'Green Boyz x Turtle Pie Co - Purple Sticky Rice - 3.5g'},
+    {brandName:'Canna Squirt',productName:'Cannasquirt - 100mg Green Crack'},
+  ];
+  assert.deepEqual(prepareRows(branded, {}), branded, 'Manifest names already contain the brand');
+  const edited = prepareRows(units, {brandName:'North', productName:'Dream',netWeight:'3.5 g',retailId:'fake'});
+  assert.equal(edited[0].productName, 'Dream', 'print the edited name as entered');
+  assert.equal(edited[0].brandName, 'North');
   assert.equal(edited[0].retailId, 'RID-1');
   assert.equal(edited[0].netWeight, '3.5 g');
   assert.equal(units[0].productName, 'Blue Dream');
@@ -371,7 +377,7 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   assert.equal(res.status,409,'changing printed brand cannot unlock a restricted design');
   const bitmapLayout = { ...responsive, elements: [...responsive.elements, ...['thcPercent','cbdPercent','tacPercent','expirationDate'].map((fieldName,i) =>
     ({ ...responsive.elements[0], id:fieldName, fieldName, x:220, y:48+26*i, width:150, longX:220, longWidth:150 }))] };
-  const preview = await kioskProof(bitmapLayout,roll,[{...guided.rows[1],productName:'North Blue Dream',expirationDate:'12/01/27'}]);
+  const preview = await kioskProof(bitmapLayout,roll,[{...guided.rows[1],expirationDate:'12/01/27'}]);
   for (const previewDigest of ['stale', preview.bitmap.pixelDigest]) {
     reset(kioskUser, (t,v)=>isKiosk(t,v) ?? (/FROM kiosk_designs k/.test(t) ? [{brands:[]}] : /WITH wanted/.test(t) ? [{id:'RID-1',sent:true}] : []));
     h.results.push([{template:bitmapLayout,format:roll}]);

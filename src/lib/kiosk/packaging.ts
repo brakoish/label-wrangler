@@ -83,14 +83,11 @@ export function gaps(info: ReturnType<typeof inspectLabel>, pack: Packaging) {
   return need;
 }
 
-export function prepareRows(template: Layout, rows: Row[], edits: Row): Row[] {
-  const separate = inspectLabel(template).columns.includes('brandName');
+export function prepareRows(rows: Row[], edits: Row): Row[] {
   const typed = Object.fromEntries(Object.entries(edits).filter(([k,v]) => Object.hasOwn(editable,k) && typeof v === 'string').map(([k,v]) => [k,v.trim()]));
   return rows.map(row => {
     const next = { ...row, ...typed };
-    const name = (next.productName || next.itemName || '').trim();
-    const brand = next.brandName?.trim();
-    next.productName = !separate && brand && !name.toLowerCase().includes(brand.toLowerCase()) ? brand + ' ' + name : name;
+    next.productName = (next.productName || next.itemName || '').trim();
     return next;
   });
 }
