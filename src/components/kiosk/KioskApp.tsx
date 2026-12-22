@@ -460,7 +460,7 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
       vertical: info.vertical, tac: info.tac, mg: info.columns.includes('thcMgG'), processor: info.covers.includes('processor'), weight: info.covers.includes('netWeight') };
     const long = (sample?.lotNumber?.length || 0) > 22 || (sample?.productName?.length || 0) > 50;
     const rank = {style, history:related, exact:id === lastId, related:id === related?.templateId,
-      missing:missing.length, inputs:inputs.length, long,
+      product:product.name, design:d.template.name, missing:missing.length, inputs:inputs.length, long,
       penalty:(match ? 0 : 10) + (info.tac === pack.tac ? 0 : 5) + repeated +
         (info.image && id !== related?.templateId ? 30 : 0) + (d.template.thermalRenderMode === 'bitmap-v1' ? 0 : 1) };
     return { d, id, info, missing, inputs, rank };

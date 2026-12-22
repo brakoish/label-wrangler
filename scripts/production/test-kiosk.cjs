@@ -159,11 +159,17 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   assert.equal(chooseHistory([prior],'Synergy - C 3.5g').packaging,pack);
   assert.equal(chooseHistory([prior],'Synergy - D 5g').packaging,undefined);
   assert.equal(chooseHistory([prior],'Synergy - D 5g').style.width,1.5);
-  const baseRank={style:mini,history:prior,missing:0,inputs:0,penalty:0};
+  const baseRank={style:mini,history:prior,product:prior.product,design:'Mini TAC',missing:0,inputs:0,penalty:0};
   assert.ok(rankDesign(baseRank)<rankDesign({...baseRank,style:wide}));
   assert.ok(rankDesign({...baseRank,style:wide})<rankDesign({...baseRank,exact:true,blocked:true}));
   assert.ok(rankDesign({...baseRank,style:wide})<rankDesign({...baseRank,inputs:1,exact:true}));
   assert.ok(rankDesign({...baseRank,style:wide})<rankDesign({...baseRank,long:true}));
+  const tall = {...baseRank,style:{...wide,vertical:true},product:'Zero Gravity - 1g 510 Vape Cartridge',design:'Fit · Tall TAC + storage'};
+  assert.ok(rankDesign(tall)<rankDesign({...tall,design:'Fit · Jar seal TAC'}));
+  const jarRank = {...tall,product:'Teyo - 2g Rosin Jar'};
+  assert.equal(rankDesign(jarRank),rankDesign({...jarRank,design:'Fit · Jar seal TAC'}));
+  assert.ok(rankDesign(jarRank)<rankDesign({...jarRank,design:'Fit · Bricks + Slips TAC · Teyo'}));
+  assert.ok(rankDesign({...tall,inputs:5})<rankDesign({...baseRank,inputs:7,exact:true}));
   assert.deepEqual(idCounts(['a','b','c','c',''],['a','b'],['b']),{fresh:1,repeats:1,pending:1});
   assert.deepEqual(printBreakdown(12,5),{fresh:5,repeats:7});
   assert.deepEqual(printBreakdown(12,0),{fresh:0,repeats:12});

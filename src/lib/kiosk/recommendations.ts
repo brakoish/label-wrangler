@@ -51,13 +51,17 @@ export function chooseHistory(rows: (DesignHistory & { completed?: boolean })[],
 
 interface Rank {
   style: LayoutStyle; history?: DesignHistory; exact?: boolean; related?: boolean;
+  product: string; design: string;
   missing: number; inputs: number; penalty: number; blocked?: boolean; long?: boolean;
 }
 
-export function rankDesign({style,history,exact,related,missing,inputs,penalty,blocked,long}: Rank) {
+export function rankDesign({style,history,exact,related,product,design,missing,inputs,penalty,blocked,long}: Rank) {
   const prior = history?.style;
   const bucket = missing ? 3 : blocked ? 2 : inputs ? 1 : 0;
-  let score = bucket * 1000 + missing * 10 + inputs * 2 + penalty;
+  let score = bucket * 10000 + missing * 10 + inputs * 200 + penalty;
+  // Keep specialized previews visible, but prefer a general layout on other packages.
+  const forms = design.toLowerCase().match(/\b(?:jar|slip|brick)s?\b/g);
+  if (forms && !forms.some(form => form.replace(/s$/, '') === packageFeatures(product).form)) score += 120;
   if (prior) {
     if (style.width !== prior.width || style.height !== prior.height || (style.shape || 'rectangle') !== (prior.shape || 'rectangle')) score += 22;
     if (style.vertical !== prior.vertical) score += 9;
