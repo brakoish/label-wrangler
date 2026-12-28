@@ -3,7 +3,8 @@
 import { useState, useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
 import { loadTemplatePreview } from '@/lib/templatePreviewLoader';
 import Link from 'next/link';
-import { Plus, Archive, RotateCcw, Copy, Pencil } from 'lucide-react';
+import { Plus, Archive, RotateCcw, Copy, Pencil, Star } from 'lucide-react';
+import { FavoritesDialog } from '@/components/DesignFavorites';
 import type { LabelFormat, LabelTemplate } from '@/lib/types';
 import { useFormatStore } from '@/lib/store';
 import { CustomSelect } from '@/components/ui/CustomSelect';
@@ -64,6 +65,7 @@ export function TemplateList({
   const listLoading = useTemplateStore((state) => state.loading);
   const listError = useTemplateStore((state) => state.error);
   const [showArchived, setShowArchived] = useState(false);
+  const [showFavorites, setShowFavorites] = useState(false);
   const [query, setQuery] = useState('');
   const [formatFilter, setFormatFilter] = useState('');
   const [error, setError] = useState('');
@@ -98,8 +100,15 @@ export function TemplateList({
         subtitle="The layout of each label you print."
         // With none yet, the one "New design" button is the empty state's;
         // while the list failed to load, there is only Try again.
-        action={(listHydrated || listError) && templates.length === 0 ? undefined : newButton}
+        action={(listHydrated || listError) && templates.length === 0 ? undefined : <div className="flex flex-wrap gap-2">
+          {kiosk && <button type="button" className="btn btn-secondary" aria-haspopup="dialog" onClick={() => setShowFavorites(true)}>
+            <Star className="size-4 text-amber-300" aria-hidden="true" /> Design favorites
+          </button>}
+          {newButton}
+        </div>}
       />
+      {showFavorites && kiosk && <FavoritesDialog templates={templates} formats={formats} kiosk={kiosk} close={() => setShowFavorites(false)}
+        preview={t => <CardPreview template={t} format={formats.find(f => f.id === t.formatId)} />} />}
       {/* Under the title, never above it; with no designs at all, the empty state says it. */}
       {!(listError && templates.length === 0) && notice}
       {missingLink && templates.length > 0 && <p role="status" className="-mt-2 mb-4 text-sm text-amber-300">That design link doesn’t go to a design any more. Pick one below.</p>}

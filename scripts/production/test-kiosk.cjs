@@ -34,6 +34,7 @@ const plan = require('../../src/lib/kiosk/plan.ts');
 const server = require('../../src/lib/kiosk/server.ts');
 const statusRoute = require('../../src/app/api/kiosk/status/route.ts');
 const historyRoute = require('../../src/app/api/kiosk/history/route.ts');
+const favoritesRoute = require('../../src/app/api/design-favorites/route.ts');
 const designsRoute = require('../../src/app/api/kiosk/designs/route.ts');
 const runsRoute = require('../../src/app/api/kiosk/runs/route.ts');
 const stageRoute = require('../../src/app/api/kiosk/runs/[id]/route.ts');
@@ -170,6 +171,24 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   assert.equal(rankDesign(jarRank),rankDesign({...jarRank,design:'Fit · Jar seal TAC'}));
   assert.ok(rankDesign(jarRank)<rankDesign({...jarRank,design:'Fit · Bricks + Slips TAC · Teyo'}));
   assert.ok(rankDesign({...tall,inputs:5})<rankDesign({...baseRank,inputs:7,exact:true}));
+  const preferred = {...baseRank,style:wide,favorite:true};
+  assert.ok(rankDesign(preferred)<rankDesign({...baseRank,exact:true}));
+  for (const problem of [{blocked:true},{missing:1},{inputs:1}]) {
+    assert.ok(rankDesign({...preferred,...problem})>rankDesign(baseRank));
+  }
+  const { favoriteFor, runSuggestion, similarLayout } = require('../../src/lib/kiosk/recommendations.ts');
+  assert.equal(similarLayout(mini,{...mini,shape:'rectangle'}),true);
+  for (const change of [{width:2},{shape:'circle'},{tac:false},{mg:false},{processor:true},{weight:true}]) {
+    assert.equal(similarLayout(mini,{...mini,...change}),false);
+  }
+  const favorites = [{brand:'Synergy', category:'Flower', templateId:'fav'}];
+  assert.equal(favoriteFor(favorites,' SYNERGY ','Flower'),'fav');
+  assert.equal(favoriteFor(favorites,'Synergy','Vape'),undefined);
+  assert.equal(favoriteFor(favorites,'Other','Flower'),undefined);
+  const live = [{id:'old'}, {id:'fav'}];
+  assert.equal(runSuggestion(live,'fav','old')?.id,'fav');
+  assert.equal(runSuggestion([{id:'fav',archivedAt:'2026'},live[0]],'fav','old')?.id,'old');
+  assert.equal(runSuggestion(live,undefined,'deleted'),undefined);
   assert.deepEqual(idCounts(['a','b','c','c',''],['a','b'],['b']),{fresh:1,repeats:1,pending:1});
   assert.deepEqual(printBreakdown(12,5),{fresh:5,repeats:7});
   assert.deepEqual(printBreakdown(12,0),{fresh:0,repeats:12});
@@ -334,6 +353,10 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   } });
   const unbranded = await historyRoute.POST(h.request('POST', { ids: ['fresh'], product: 'New strain', brand: '' }));
   assert.deepEqual((await unbranded.json()).byCategory, {});
+  h.session.user = printer;
+  const priorRun = await historyRoute.GET(new Request('https://example.test/api/kiosk/history?brand=Synergy&category=Flower&product=New+strain'));
+  assert.deepEqual(await priorRun.json(),{templateId:'mini', product:'Synergy Blue Lobster', design:'Mini TAC'});
+  assert.equal((await historyRoute.GET(h.request('GET'))).status,400);
   sqlAnswer = (t, v) => isKiosk(t, v) ?? []; h.session.user = owner;
   res = await statusRoute.GET(h.request('GET'));
   { const body = await res.json(); assert.equal(body.kiosk, false); assert.equal(body.preview, true, 'the owner may preview'); }
@@ -343,6 +366,23 @@ const isKiosk = (text, values) => /FROM kiosk_accounts/.test(text) ? (values[0] 
   assert.equal(res.status, 200, 'the app keeps working before setup');
   assert.deepEqual(await res.json(), { ready: false, kiosk: false, preview: false, canEdit: true, canPrint: true, username: 'owner', admin: true });
 
+  // Only editors outside staff mode may change shared defaults.
+  const favorite = {brand:' Synergy ',category:'Flower',templateId:'tpl-a'};
+  const saveFavorite = data => favoritesRoute.PUT(h.request('PUT',data));
+  for (const user of [printer,kioskUser,{...kioskUser,can_edit:true}]) {
+    reset(user,isKiosk);
+    assert.equal((await saveFavorite(favorite)).status,403);
+    assert.ok(!queries.some(q=>/INSERT|DELETE/.test(q.text)));
+  }
+  reset(owner,(t,v)=>isKiosk(t,v) ?? (/INSERT INTO design_favorites/.test(t)?[{template_id:'tpl-a'}]:[]));
+  assert.equal((await saveFavorite({...favorite,category:'Any'})).status,400);
+  assert.equal((await saveFavorite({...favorite,brand:'  '})).status,400);
+  assert.equal((await saveFavorite(favorite)).status,200);
+  assert.ok(queries.some(q=>q.text.includes('ON CONFLICT') && q.values.includes('Synergy')));
+  assert.equal((await saveFavorite({...favorite,templateId:null})).status,200);
+  assert.ok(queries.some(q=>q.text.includes('DELETE FROM design_favorites') && q.values.includes('Flower')));
+  reset(owner,(t,v)=>isKiosk(t,v) ?? []);
+  assert.equal((await saveFavorite(favorite)).status,409,'archived or missing');
   // Designs: before setup the switch is hidden (ready false), nothing breaks.
   reset(owner, () => missing());
   res = await designsRoute.GET(h.request('GET'));

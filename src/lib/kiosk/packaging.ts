@@ -55,6 +55,12 @@ export function inspectLabel(template: Layout) {
   return { columns, covers, vertical, retail, tac, fixed, image: template.elements.some(e => e.type === 'image') };
 }
 
+export function layoutStyle(format: LabelFormat, info: ReturnType<typeof inspectLabel>) {
+  return { shape: format.shape, width: Math.max(format.width,format.height), height: Math.min(format.width,format.height),
+    vertical: info.vertical, tac: info.tac, mg: info.columns.includes('thcMgG'),
+    processor: info.covers.includes('processor'), weight: info.covers.includes('netWeight') };
+}
+
 export interface Packaging {
   category: KioskCategory;
   inhaled: boolean;

@@ -58,6 +58,7 @@ import { clearRunDraft, lastRunSource, readRunDraft, rememberRunSource, saveRunD
 import { isRunLayoutId, layoutOverrideFor, runLayoutId } from '@/lib/runLayout';
 import { clearAllRunLayouts, clearRunLayout, readRunLayout, runLayoutDiffers, saveRunLayout, startRunLayout, type RunLayoutDraft } from '@/lib/runLayoutDraft';
 import { useKioskDesigns } from '@/components/kiosk/useKioskDesigns';
+import { RunDesignSuggestion } from '@/components/runs/RunDesignSuggestion';
 import { designsInCategoryFirst, productCategory } from '@/lib/kiosk/plan';
 
 /** “Moved and resized the barcode”: what “Fix it for me” changes, in plain words. */
@@ -927,7 +928,11 @@ function NewRunContent() {
 
   // Designs the owner put in this product's category come first (Designs >
   // the design's categories). "Show all designs" lists every design.
-  const designCategories = useKioskDesigns().categories;
+  const designCatalog = useKioskDesigns();
+  const designCategories = designCatalog.categories;
+  const manifestItem = inputMode === 'manifest' ? selectedManifestPackageSummary?.row : null;
+  const brand = manifestItem?.brandName?.trim();
+  const product = (manifestItem?.itemName || manifestItem?.productName)?.trim();
   const [showAllDesigns, setShowAllDesigns] = useState(false);
   const productKind = inputMode === 'manifest' ? productCategory(selectedManifestPackageSummary?.row) : null;
   const designChoices = useMemo(() => {
@@ -1899,6 +1904,83 @@ function NewRunContent() {
     </button>
   ) : null;
 
+  const manifestPicker = (
+    <div className="space-y-3">
+      <div className="flex gap-2">
+        <input
+          value={manifestSearch}
+          onChange={(e) => {
+            setManifestSearch(e.target.value);
+            setHasSearchedManifest(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !isSearchingManifest) void handleManifestSearch();
+          }}
+          placeholder="Package tag, item or batch"
+          aria-label="Search Manifest packages"
+          className="field min-w-0 flex-1"
+        />
+        <button
+          type="button"
+          onClick={handleManifestSearch}
+          disabled={manifestSearch.trim().length < 2 || isSearchingManifest}
+          className="btn btn-secondary"
+        >
+          <Search className="size-4" aria-hidden="true" /> {isSearchingManifest ? 'Searching' : 'Search'}
+        </button>
+      </div>
+      {manifestError && <div className="text-sm text-amber-300"><p>{manifestError.text}</p>{manifestError.details && <ServerDetails text={manifestError.details} />}</div>}
+      {manifestRows.length > 0 && (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between px-1">
+            <span className="field-label">Choose a package</span>
+            <span className="text-sm text-zinc-400">
+              {manifestPackageSummaries.length.toLocaleString()} found
+            </span>
+          </div>
+          <div className="max-h-64 overflow-auto rounded-lg bg-zinc-950">
+          {manifestPackageSummaries.map(({ row, labelRows, missing }) => {
+            const key = manifestPackageKey(row);
+            const isSelected = key === selectedManifestPackageKey;
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => {
+                  setSelectedManifestPackageKey(key);
+                  setPreviewIndex(0);
+                }}
+                className={`grid w-full grid-cols-[auto_minmax(0,1.6fr)_minmax(0,1fr)_auto] gap-3 px-3 py-2.5 text-left text-sm transition-colors ${
+                  isSelected ? 'bg-amber-500/10' : 'hover:bg-zinc-900'
+                }`}
+              >
+                <span className={`mt-0.5 ${isSelected ? 'text-amber-300' : 'text-zinc-400'}`}>
+                  {isSelected ? <CheckCircle2 className="size-4" aria-hidden="true" /> : <Circle className="size-4" aria-hidden="true" />}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-zinc-100" title={row.itemName}>{row.itemName || 'No item name'}</span>
+                  <span className="block truncate tabular-nums text-zinc-400" title={row.tag}>{row.tag || 'No tag'}</span>
+                  {missing && <span className="block text-amber-300">Some details didn’t arrive</span>}
+                </span>
+                <span className="min-w-0 truncate text-zinc-400" title={row.lotNumber || row.batch}>
+                  {row.lotNumber || row.batch ? `Lot ${row.lotNumber || row.batch}` : 'No lot'}
+                </span>
+                <span className={`whitespace-nowrap text-right ${isSelected ? 'text-amber-300' : 'text-zinc-400'}`}>
+                  {labelRows.toLocaleString()} label{labelRows === 1 ? '' : 's'}
+                </span>
+              </button>
+            );
+          })}
+          </div>
+        </div>
+      )}
+      {!isSearchingManifest && hasSearchedManifest && manifestRows.length === 0 && !manifestError && (
+        <p className="text-sm text-zinc-400">No Manifest packages found.</p>
+      )}
+    </div>
+  );
+
   // The main AppShell nav has a 'Runs' tab, so no redundant 'Back to Runs'
   // action is needed here.
   return (
@@ -1970,7 +2052,16 @@ function NewRunContent() {
 
           {/* Design */}
           {!libraryFailed && <section className="card card-flat p-4 sm:p-5 space-y-4" aria-labelledby={`${formId}-design-h`}>
-            <h2 id={`${formId}-design-h`} className="text-base font-semibold text-zinc-100">Name and design</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id={`${formId}-design-h`} className="text-base font-semibold text-zinc-100">Name and design</h2>
+              {!templateId && inputMode !== 'manifest' && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setInputMode('manifest')}>
+                <Search className="size-4" aria-hidden="true" /> Find a design by Manifest product
+              </button>}
+            </div>
+            {!templateId && inputMode === 'manifest' && <div className="space-y-2">
+              <p className="text-sm text-zinc-400">Choose a Manifest package to see favorites and past designs, or pick a design below.</p>
+              {manifestPicker}
+            </div>}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <div className="mb-1 flex min-h-control-sm items-center"><label htmlFor={`${formId}-name`} className="field-label">Run name</label></div>
@@ -2044,6 +2135,9 @@ function NewRunContent() {
                     noMatchText="No designs match that search."
                   />
                 )}
+                {designCatalog.loaded && productKind && brand && product && <RunDesignSuggestion
+                  key={JSON.stringify([brand,product,productKind])} brand={brand} product={product} category={productKind}
+                  templates={designChoices.all} formats={formats} catalog={designCatalog} selected={templateId} choose={setTemplateId} />}
                 {designChoices.kind && (designChoices.hidden > 0 || showAllDesigns) && (
                   <p className="mt-1 text-sm text-zinc-400">
                     {showAllDesigns ? `${designChoices.kind} designs first.` : `Showing ${designChoices.kind} designs.`}{' '}
@@ -2345,81 +2439,7 @@ function NewRunContent() {
                       <p className="text-sm text-zinc-400">A CSV or Excel file with one row per label under a row of headings.</p>
                     )}
                   </div>
-                ) : (
-                  <div className="space-y-3">
-                    <div className="flex gap-2">
-                      <input
-                        value={manifestSearch}
-                        onChange={(e) => {
-                          setManifestSearch(e.target.value);
-                          setHasSearchedManifest(false);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleManifestSearch();
-                        }}
-                        placeholder="Package tag, item or batch"
-                        aria-label="Search Manifest packages"
-                        className="field min-w-0 flex-1"
-                      />
-                      <button
-                        onClick={handleManifestSearch}
-                        disabled={manifestSearch.trim().length < 2 || isSearchingManifest}
-                        className="btn btn-secondary"
-                      >
-                        <Search className="size-4" aria-hidden="true" /> {isSearchingManifest ? 'Searching' : 'Search'}
-                      </button>
-                    </div>
-                    {manifestError && <div className="text-sm text-amber-300"><p>{manifestError.text}</p>{manifestError.details && <ServerDetails text={manifestError.details} />}</div>}
-                    {manifestRows.length > 0 && (
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between px-1">
-                          <span className="field-label">Choose a package</span>
-                          <span className="text-sm text-zinc-400">
-                            {manifestPackageSummaries.length.toLocaleString()} found
-                          </span>
-                        </div>
-                        <div className="max-h-64 overflow-auto rounded-lg bg-zinc-950">
-                        {manifestPackageSummaries.map(({ row, labelRows, missing }) => {
-                          const key = manifestPackageKey(row);
-                          const isSelected = key === selectedManifestPackageKey;
-                          return (
-                            <button
-                              key={key}
-                              type="button"
-                              aria-pressed={isSelected}
-                              onClick={() => {
-                                setSelectedManifestPackageKey(key);
-                                setPreviewIndex(0);
-                              }}
-                              className={`grid w-full grid-cols-[auto_minmax(0,1.6fr)_minmax(0,1fr)_auto] gap-3 px-3 py-2.5 text-left text-sm transition-colors ${
-                                isSelected ? 'bg-amber-500/10' : 'hover:bg-zinc-900'
-                              }`}
-                            >
-                              <span className={`mt-0.5 ${isSelected ? 'text-amber-300' : 'text-zinc-400'}`}>
-                                {isSelected ? <CheckCircle2 className="size-4" aria-hidden="true" /> : <Circle className="size-4" aria-hidden="true" />}
-                              </span>
-                              <span className="min-w-0">
-                                <span className="block truncate text-zinc-100" title={row.itemName}>{row.itemName || 'No item name'}</span>
-                                <span className="block truncate tabular-nums text-zinc-400" title={row.tag}>{row.tag || 'No tag'}</span>
-                                {missing && <span className="block text-amber-300">Some details didn’t arrive</span>}
-                              </span>
-                              <span className="min-w-0 truncate text-zinc-400" title={row.lotNumber || row.batch}>
-                                {row.lotNumber || row.batch ? `Lot ${row.lotNumber || row.batch}` : 'No lot'}
-                              </span>
-                              <span className={`whitespace-nowrap text-right ${isSelected ? 'text-amber-300' : 'text-zinc-400'}`}>
-                                {labelRows.toLocaleString()} label{labelRows === 1 ? '' : 's'}
-                              </span>
-                            </button>
-                          );
-                        })}
-                        </div>
-                      </div>
-                    )}
-                    {!isSearchingManifest && hasSearchedManifest && manifestRows.length === 0 && !manifestError && (
-                      <p className="text-sm text-zinc-400">No Manifest packages found.</p>
-                    )}
-                  </div>
-                )}
+                ) : manifestPicker}
 
                 {/* Matching fields to columns, for row-backed sources. */}
                 {(inputMode === 'csv' || inputMode === 'manifest') && rowHeaders.length > 0 && labelCount > 0 && (

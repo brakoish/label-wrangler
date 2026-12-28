@@ -1,8 +1,27 @@
 import type { LabelShape } from '../types';
 import type { Packaging } from './packaging';
+import type { KioskCategory } from './plan';
+
+export interface DesignFavorite { brand: string; category: KioskCategory; templateId: string }
+
+export function favoriteFor(favorites: DesignFavorite[], brand: string, category: KioskCategory) {
+  return favorites.find(f => f.category === category && f.brand.toLowerCase() === brand.trim().toLowerCase())?.templateId;
+}
+
+export function runSuggestion<T extends { id: string; archivedAt?: string | null }>(templates: T[], favorite?: string, previous?: string) {
+  const active = (id?: string) => templates.find(t => t.id === id && !t.archivedAt);
+  return active(favorite) ?? active(previous);
+}
 
 export interface LayoutStyle {
   width: number; height: number; shape?: LabelShape | null; vertical: boolean; tac: boolean; mg: boolean; processor: boolean; weight: boolean;
+}
+
+export function similarLayout(prior: LayoutStyle, candidate: LayoutStyle) {
+  return prior.width === candidate.width && prior.height === candidate.height &&
+    (prior.shape || 'rectangle') === (candidate.shape || 'rectangle') &&
+    prior.tac === candidate.tac && prior.mg === candidate.mg &&
+    prior.processor === candidate.processor && prior.weight === candidate.weight;
 }
 
 export interface DesignHistory {
@@ -15,6 +34,11 @@ function packageFeatures(product: string) {
   const form = name.match(/\b(jar|slip|brick|disposable|cartridge|pouch|tin|hash\s*hole|temple ball|bottle|pack)s?\b/)?.[1].replace(/\s/g,'') || '';
   const size = name.match(/\b(?:\d+\s*x\s*)?\d+(?:\.\d+)?\s*(?:g|mg|ml|oz|pk)\b/g)?.join(' ').replace(/\s/g,'') || '';
   return { form, size };
+}
+
+export function matchesPackage(design: string, product: string) {
+  const forms = design.toLowerCase().match(/\b(?:jar|slip|brick)s?\b/g);
+  return !forms || forms.some(form => form.replace(/s$/, '') === packageFeatures(product).form);
 }
 
 // Rows are newest first. A repeated or very large job gets one vote per product.
@@ -51,17 +75,16 @@ export function chooseHistory(rows: (DesignHistory & { completed?: boolean })[],
 
 interface Rank {
   style: LayoutStyle; history?: DesignHistory; exact?: boolean; related?: boolean;
-  product: string; design: string;
+  product: string; design: string; favorite?: boolean;
   missing: number; inputs: number; penalty: number; blocked?: boolean; long?: boolean;
 }
 
-export function rankDesign({style,history,exact,related,product,design,missing,inputs,penalty,blocked,long}: Rank) {
+export function rankDesign({style,history,exact,related,product,design,favorite,missing,inputs,penalty,blocked,long}: Rank) {
   const prior = history?.style;
   const bucket = missing ? 3 : blocked ? 2 : inputs ? 1 : 0;
   let score = bucket * 10000 + missing * 10 + inputs * 200 + penalty;
   // Keep specialized previews visible, but prefer a general layout on other packages.
-  const forms = design.toLowerCase().match(/\b(?:jar|slip|brick)s?\b/g);
-  if (forms && !forms.some(form => form.replace(/s$/, '') === packageFeatures(product).form)) score += 120;
+  if (!matchesPackage(design,product)) score += 160;
   if (prior) {
     if (style.width !== prior.width || style.height !== prior.height || (style.shape || 'rectangle') !== (prior.shape || 'rectangle')) score += 22;
     if (style.vertical !== prior.vertical) score += 9;
@@ -70,7 +93,8 @@ export function rankDesign({style,history,exact,related,product,design,missing,i
     if (style.mg !== prior.mg) score += 4;
     if (style.weight !== prior.weight) score += 2;
   }
-  if (exact) score -= 65;
+  if (favorite) score -= 160;
+  else if (exact) score -= 65;
   else if (related) score -= 12;
   if (long && style.height <= .5) score += 90;
   return score;

@@ -13,9 +13,10 @@ import {
   KIOSK_RUN_LIMIT, KIOSK_TEST_LABELS, KIOSK_CATEGORIES, kioskDesignCheck, kioskDesignProblem, kioskLabelValues, kioskTestCount,
   packageKey, parseQuantity, plainCategory, productCategory, type KioskCategory, type KioskDesignCheck,
 } from '@/lib/kiosk/plan';
-import { checklist, conditional, labelNeeds, editable, gaps, inspectLabel, kioskLayout, kioskRoll, labelFieldError, matchesBrand, orderUnits, packageFields, prepareRows, servingAmount, type Packaging, type PrintHistory } from '@/lib/kiosk/packaging';
+import { checklist, conditional, labelNeeds, editable, gaps, inspectLabel, kioskLayout, kioskRoll, labelFieldError, layoutStyle, matchesBrand, orderUnits, packageFields, prepareRows, servingAmount, type Packaging, type PrintHistory } from '@/lib/kiosk/packaging';
 import { KioskPreview, type PreviewStatus } from './KioskPreview';
-import { idCounts, printBreakdown, rankDesign } from '@/lib/kiosk/recommendations';
+import { favoriteFor, idCounts, matchesPackage, printBreakdown, rankDesign } from '@/lib/kiosk/recommendations';
+import { FavoriteButton, useDesignFavorites } from '@/components/DesignFavorites';
 import { KioskPrinter, type KioskPrintJob } from './KioskPrinter';
 import { signOutEverywhere, useKioskStatus } from './useKioskStatus';
 
@@ -446,6 +447,8 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
   const fresh = counts.fresh;
   const lastId = history?.previous?.templateId ?? history?.last?.templateId;
   const related = history?.byCategory?.[pack.category];
+  const preferences = useDesignFavorites();
+  const favoriteId = favoriteFor(preferences.favorites,brand,pack.category);
   const relatedLabel = related?.product === product.name ? 'Previously used for this product' : `Previously used for ${brand} ${pack.category.toLowerCase()}`;
   const sample = useMemo(() => prepareRows(units.slice(0,1),edits)[0], [units,edits]);
   const catalog = useMemo(() => (answer?.designs ?? []).filter(d => kioskRoll(d.format, brand, product.name) && matchesBrand(answer?.brands?.[d.template.id], brand)).map(original => {
@@ -456,16 +459,16 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
     const match = !answer?.categories[id]?.length || answer.categories[id].includes(pack.category);
     const repeated = info.covers.filter(k => pack.onPack.includes(k)).length;
     const inputs = info.columns.filter(k => labelFieldError(k,sample?.[k]));
-    const style = { shape: d.format.shape, width: Math.max(d.format.width,d.format.height), height: Math.min(d.format.width,d.format.height),
-      vertical: info.vertical, tac: info.tac, mg: info.columns.includes('thcMgG'), processor: info.covers.includes('processor'), weight: info.covers.includes('netWeight') };
+    const style = layoutStyle(d.format,info);
     const long = (sample?.lotNumber?.length || 0) > 22 || (sample?.productName?.length || 0) > 50;
-    const rank = {style, history:related, exact:id === lastId, related:id === related?.templateId,
+    const rank = {style, history:related, favorite:id === favoriteId && matchesPackage(d.template.name,product.name), exact:id === lastId, related:id === related?.templateId,
       product:product.name, design:d.template.name, missing:missing.length, inputs:inputs.length, long,
       penalty:(match ? 0 : 10) + (info.tac === pack.tac ? 0 : 5) + repeated +
         (info.image && id !== related?.templateId ? 30 : 0) + (d.template.thermalRenderMode === 'bitmap-v1' ? 0 : 1) };
     return { d, id, info, missing, inputs, rank };
   })
-    .sort((a,b) => rankDesign(a.rank) - rankDesign(b.rank)), [answer, pack, lastId, related, brand, product.name, sample]);
+    .sort((a,b) => rankDesign(a.rank) - rankDesign(b.rank)), [answer, pack, lastId, favoriteId, related, brand, product.name, sample]);
+  const favorite = catalog.find(c => c.id === favoriteId);
   const uncovered = [...new Set(catalog.flatMap(c => c.missing))].filter(k => catalog.every(c => c.missing.includes(k)));
   const last = catalog.find(c => c.id === lastId);
   const sizes = [...new Set(['2 × 1','1.5 × 0.5', ...catalog.map(c => sizeOf(c.d))])];
@@ -568,6 +571,8 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
               <label className="flex items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-amber-400" checked={pack.tac} onChange={e => setPack({ ...pack, tac:e.target.checked })} />Include total active cannabinoids (TAC)</label>
               {pack.inhaled && <label className="flex items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-amber-400" checked={!!pack.mgG} onChange={e => setPack({ ...pack, mgG:e.target.checked })} />Include milligrams per gram (mg/g)</label>}
               <button type="button" className="btn btn-primary kiosk-btn w-full" disabled={!units.length || !edits.brandName.trim() || !edits.productName.trim()} onClick={() => { setFit({}); setAlternative(null); setSize('All'); go(1); }}>Choose size and design <ChevronRight className="size-5" /></button>
+              {favorite && <p className="text-sm text-amber-200">★ {brand} · {pack.category} favorite · {designTitle(favorite.d.template.name)}
+                {!!favorite.missing.length && ' · Missing ' + favorite.missing.join(', ')}</p>}
               {last && !last.missing.length && answer.ids.includes(last.id) && <button type="button" className="btn btn-secondary kiosk-btn w-full" disabled={!units.length || !edits.brandName.trim() || !edits.productName.trim()} onClick={() => { setSize(sizeOf(last.d)); choose(last.d); }}>Use last design</button>}
             </section>
           </div>
@@ -577,7 +582,7 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
           <h1 className="text-2xl font-semibold">Choose a design</h1>
           {!alternative && (best ? <div className="rounded-lg bg-emerald-400/10 px-4 py-3" role="status">
             <p className="font-medium text-emerald-200">{best.inputs.length ? 'Closest match' : 'Recommended'} · {designTitle(best.d.template.name)} · {sizeOf(best.d)}</p>
-            <p className="text-sm text-zinc-200">{best.id === lastId ? 'Used for this product.' : related ? 'Based on ' + related.product + ' and your checklist.' : 'Based on your checklist.'} {best.inputs.length ? 'Verify the missing details before printing.' : 'Check the preview and roll.'}</p>
+            <p className="text-sm text-zinc-200">{best.id === favoriteId ? '★ Favorite for ' + brand + ' · ' + pack.category : best.id === lastId ? 'Used for this product.' : related ? 'Based on ' + related.product + ' and your checklist.' : 'Based on your checklist.'} {best.inputs.length ? 'Verify the missing details before printing.' : 'Check the preview and roll.'}</p>
           </div> : brandHint)}
           <div className="flex flex-wrap gap-2" role="group" aria-label="Label sizes in inches">
             {['All',...sizes].map(s => <button type="button" key={s} aria-pressed={!alternative && s === size} className={`btn kiosk-btn ${!alternative && s === size ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setAlternative(null); setSize(s); }}>{s === 'All' ? 'All sizes' : s}{s.includes('×') && '″'}{s === previousRoll && ' · Last used'}</button>)}
@@ -598,6 +603,7 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
                 {missingValues.length > 0 && <p className="text-sm text-amber-200">Needs input · {missingValues.map(k => editable[k] || k).join(', ')}</p>}
                 <KioskPreview template={d.template} format={d.format} lanes={laneValues(check,rows,d.format.labelsAcross || 1)} alt={d.template.name} kiosk onFit={recordFit} vertical={info.vertical} />
                 <h2 className="text-lg font-semibold">{designTitle(d.template.name)}</h2>
+                {id === favoriteId && <span className="text-sm text-amber-300">★ {brand} · {pack.category} favorite</span>}
                 <p className="text-sm text-zinc-300">{[info.tac ? 'TAC + THC + CBD' : 'THC + CBD', ...(info.columns.includes('thcMgG') ? ['mg/g'] : []), ...info.covers.map(k => k === 'processor' ? 'Processor' : packageFields[k])].join(' · ')}</p>
                 {id === lastId ? <span className="text-amber-300">Last used for this product</span>
                   : id === related?.templateId && <span className="text-amber-300">{relatedLabel}</span>}
@@ -612,6 +618,7 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
           </ul>
         </>}
         {step === 2 && design && <QuantityStep printerName={printerName} suggest={suggest} product={product} design={design} units={units} fresh={fresh} packaging={pack} edits={edits} change={change} onStarted={onStarted}
+          preferences={preferences}
           text={quantityText} setText={setQuantityText} testFirst={testFirst} setTestFirst={setTestFirst} />}
       </>}
     </div>
@@ -620,7 +627,8 @@ function DesignStep({ product, onBack, onStarted, onOpenRun, printerName }: {
 
 // --- 3. How many ------------------------------------------------------------------
 
-function QuantityStep({ suggest, product, design, units, fresh, packaging, edits, change, onStarted, printerName, text, setText, testFirst, setTestFirst }: {
+function QuantityStep({ suggest, product, design, units, fresh, packaging, edits, change, onStarted, printerName, text, setText, testFirst, setTestFirst, preferences }: {
+  preferences: ReturnType<typeof useDesignFavorites>;
   text:string; setText:(value:string)=>void; testFirst:boolean; setTestFirst:(value:boolean)=>void;
   printerName?: string;
   suggest: (d: KioskDesign) => void; product: Product; design: KioskDesign; units: Product['rows']; fresh: number; packaging: Packaging;
@@ -671,6 +679,7 @@ function QuantityStep({ suggest, product, design, units, fresh, packaging, edits
           {incomplete && <p className="text-amber-200" role="status">Check {[...(!edits.productName.trim() ? ['Product name'] : []), ...inputs.filter(k => issues[k]).map(k => editable[k] || k)].join(', ')} before printing.</p>}
           <KioskPreview template={design.template} format={design.format} lanes={laneValues(check, prepared, across)} onProof={setProof} kiosk vertical={info.vertical} alt={`Picture of the ${design.template.name} label for ${product.name}`} />
           <p className="text-xl font-medium">{designTitle(design.template.name)}</p>
+          <FavoriteButton state={preferences} brand={product.rows[0].brandName || ''} category={packaging.category} templateId={design.template.id} />
           <p className="text-base text-zinc-400">{sizeOf(design)}{design.format.shape !== 'circle' && (info.vertical ? ' · Vertical' : ' · Horizontal')}</p>
           {info.fixed && <p className="whitespace-pre-line text-sm text-zinc-300">Verify fixed text · {info.fixed}</p>}
           {sizeOf(design) === '1.5 × 0.5' && info.tac && info.covers.includes('processor') &&

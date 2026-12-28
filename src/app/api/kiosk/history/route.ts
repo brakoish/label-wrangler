@@ -2,6 +2,21 @@ import { body, json, browserFailure, OfficeError } from '@/lib/office/http';
 import { officeSql } from '@/lib/office/db';
 import { requireKiosk } from '@/lib/kiosk/server';
 import { brandHistory, retailHistory } from '@/lib/kiosk/history.server';
+import { requireUser } from '@/lib/office/auth';
+import { cleanCategories } from '@/lib/kiosk/plan';
+
+// New Run needs only the historical design, never another package's IDs or answers.
+export async function GET(req: Request) {
+  try {
+    await requireUser(req, 'print');
+    const params = new URL(req.url).searchParams;
+    const brand = params.get('brand')?.trim(), product = params.get('product')?.trim();
+    const [category] = cleanCategories([params.get('category')]);
+    if (!brand || !product || !category) throw new OfficeError('Pick a Manifest product first.');
+    const prior = (await brandHistory(brand,product))[category];
+    return json(prior ? {templateId:prior.templateId, product:prior.product, design:prior.design, style:prior.style} : null);
+  } catch (error) { return browserFailure(error); }
+}
 
 export async function POST(req: Request) {
   try {

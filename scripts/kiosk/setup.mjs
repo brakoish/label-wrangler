@@ -38,7 +38,7 @@ function db() {
 }
 async function applySchema() {
   const source = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
-  if (!confirmed) { console.log('Would apply scripts/kiosk/schema.sql: create tables kiosk_designs, kiosk_accounts, template_categories, kiosk_runs (IF NOT EXISTS) and two indexes on kiosk_runs. Add --yes to apply.'); return; }
+  if (!confirmed) { console.log('Would apply scripts/kiosk/schema.sql: create tables kiosk_designs, kiosk_design_brands, design_favorites, kiosk_accounts, template_categories, kiosk_runs (IF NOT EXISTS) and two indexes on kiosk_runs. Add --yes to apply.'); return; }
   const sql = db();
   await sql.transaction(statements(source).filter((s) => s.trim()).map((s) => sql.query(s)));
   console.log('Kiosk schema applied (additive).');

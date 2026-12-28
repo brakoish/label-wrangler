@@ -16,6 +16,15 @@ CREATE TABLE IF NOT EXISTS kiosk_design_brands (
  brands text[] NOT NULL
 );
 
+-- Shared suggestions for Manifest runs and Kiosk. Never grant kiosk access here.
+CREATE TABLE IF NOT EXISTS design_favorites (
+ brand text NOT NULL CHECK (trim(brand) <> ''),
+ brand_key text GENERATED ALWAYS AS (lower(trim(brand))) STORED,
+ category text NOT NULL CHECK (category IN ('Flower','Pre-roll','Edible','Vape','Concentrate','Shake/Trim','Other')),
+ template_id text NOT NULL REFERENCES templates(id) ON DELETE CASCADE,
+ PRIMARY KEY (brand_key, category)
+);
+
 -- Accounts that sign in on the kiosk computer: they see only the kiosk.
 CREATE TABLE IF NOT EXISTS kiosk_accounts (
  user_id uuid PRIMARY KEY REFERENCES office_users(id) ON DELETE CASCADE,
