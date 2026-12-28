@@ -5,6 +5,7 @@ import { readRunLayout, saveRunLayout, startRunLayout } from './runLayoutDraft';
 import { validate } from './validation';
 import { create } from 'zustand';
 import { useFormatStore } from './store';
+import { fitNySymbol } from './nySymbol';
 import { LabelTemplate, LabelFormat, TemplateElement } from './types';
 
 type NewTemplateElement = TemplateElement extends infer T
@@ -235,9 +236,13 @@ export const useTemplateStore = create<TemplateStore>()((set, get) => ({
         if (t.id !== templateId) return t;
         return {
           ...t,
-          elements: t.elements.map((e) =>
-            e.id === elementId ? ({ ...e, ...updates } as TemplateElement) : e
-          ),
+          elements: t.elements.map((e) => {
+            if (e.id !== elementId) return e;
+            const next = { ...e, ...updates } as TemplateElement;
+            if (e.type !== 'image' || !e.nySymbol) return next;
+            const format = useFormatStore.getState().getFormatById(t.formatId);
+            return format ? fitNySymbol(next, format, updates.height !== undefined && updates.width === undefined ? 's' : '') : next;
+          }),
         };
       }),
     }));

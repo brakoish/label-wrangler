@@ -14,6 +14,7 @@ import { arrangeElements, type AlignAction } from '@/lib/thermal/editorGeometry'
 import { BitmapTemplateActions } from '@/components/designer/BitmapTemplateActions';
 import { moveLayers, type LayerDirection } from '@/lib/designerLayers';
 import { duplicateElementsForFormat } from '@/lib/templateScale';
+import { canUseNySymbols, fitNySymbol, nySymbolMinimum } from '@/lib/nySymbol';
 import { useUndoStore } from '@/lib/undoStore';
 import { ElementType, LabelTemplate, TemplateElement } from '@/lib/types';
 import { AppShell } from '@/components/AppShell';
@@ -820,7 +821,7 @@ function DesignerContent() {
     const originals = currentTemplate.elements.filter(e => actionIds(id).has(e.id)).sort((a, b) => a.zIndex - b.zIndex);
     const top = Math.max(0, ...currentTemplate.elements.map(e => e.zIndex));
     const offsetX = (originals[0]?.width ?? 0) * .12, offsetY = (originals[0]?.height ?? 0) * .12;
-    const copies = originals.map((e, i) => ({ ...e, id: crypto.randomUUID(), locked: false, x: e.x + offsetX, y: e.y + offsetY, zIndex: top + i + 1 }));
+    const copies = originals.map((e, i) => fitNySymbol({ ...e, id: crypto.randomUUID(), locked: false, x: e.x + offsetX, y: e.y + offsetY, zIndex: top + i + 1 }, currentFormat));
     commitEdit({ elements: [...currentTemplate.elements, ...copies] });
     setSelectedIds(new Set(copies.map(e => e.id)));
   };
@@ -843,7 +844,7 @@ function DesignerContent() {
     commitEdit({ formatId: targetFormat.id, elements: elements.map((e, i) => ({ ...e, id: currentTemplate.elements[i].id, zIndex: currentTemplate.elements[i].zIndex })) });
   };
 
-  const compatibleFormats = formats.filter((format) => format.type === currentFormat.type);
+  const compatibleFormats = formats.filter((format) => format.type === currentFormat.type && canUseNySymbols(currentTemplate.elements, format));
   const exactView = currentFormat.type === 'thermal' && view === 'exact';
 
   // One edit to this design, so Undo takes it back; other designs and their runs are untouched.
@@ -1233,12 +1234,17 @@ function DesignerContent() {
       <GlobalElementPicker
         isOpen={showGlobalPicker}
         onClose={() => setShowGlobalPicker(false)}
-        globals={globals}
+        globals={globals.filter(g => canUseNySymbols(g.elements, currentFormat))}
         onInsert={(elements) => {
           const top = Math.max(0, ...currentTemplate.elements.map(e => e.zIndex));
           const offset = currentFormat.type === 'thermal' ? 10 : .05;
-          const copies = [...elements].sort((a, b) => a.zIndex - b.zIndex).map((el, i) => ({ ...el, id: crypto.randomUUID(), zIndex: top + i + 1, x: el.x + offset, y: el.y + offset }));
+          const singleSymbol = elements.length === 1 && nySymbolMinimum(elements[0]);
+          const copies = [...elements].sort((a, b) => a.zIndex - b.zIndex).map((el, i) => {
+            const { x, y } = singleSymbol ? freeSpot(currentTemplate.elements, el, currentFormat, offset) : { x: el.x + offset, y: el.y + offset };
+            return fitNySymbol({ ...el, id: crypto.randomUUID(), zIndex: top + i + 1, x, y }, currentFormat);
+          });
           commitEdit({ elements: [...currentTemplate.elements, ...copies] });
+          if (singleSymbol) setSelectedIds(new Set([copies[0].id]));
         }}
         onDelete={deleteGlobal}
       />

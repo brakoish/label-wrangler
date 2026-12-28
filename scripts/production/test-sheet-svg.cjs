@@ -25,12 +25,28 @@ const {renderSheetLabelSvg}=require('../../src/lib/sheetPrint.ts');
   {...base,x:'1" onclick="x',type:'rectangle',strokeWidth:1,strokeColor:'"><script>',fillColor:'"/>',borderRadius:'0" a="'},
   {...base,type:'line',strokeWidth:'1"><script>',color:'#000"/>',lineStyle:'dashed'},
   {...base,type:'image',src:'data:image/png;base64,AA"/><script>x</script>',objectFit:'cover'},
+  {...base,type:'qr',content:'</svg><script>x</script>',errorCorrection:evil},
  ],{...format,width:'2"><script>'},{});
  assert.ok(!/<script|<image href="x"|\son[a-z]+="/i.test(hostile.replace(/&quot;|&lt;|&gt;|&amp;/g,'_')),'unescaped markup in sheet SVG: '+hostile);
  assert.ok(hostile.includes('font-weight="bold&quot;/&gt;'),'fontWeight not escaped');
  const {buildSheetPrintHtml}=require('../../src/lib/sheetPrint.ts');
  const html=await buildSheetPrintHtml({id:'r',name:'<img src=x onerror=alert(1)>',sourceData:['a'],totalLabels:1,printedCount:0},{elements:[{...base,type:'text',content:'v',fontWeight:evil,textAlign:'left',fontSize:10}]},{...format,columns:1,rows:1,sheetWidth:'8.5}</style><script>x</script>'},{autoPrint:false});
  assert.ok(!/<img src=x|<image href="x"|<\/style><script>x/.test(html),'unescaped markup in sheet print HTML');
+
+ // Each Retail ID has its own column. Keep both codes as vector paths at their design sizes.
+ const qr={...base,type:'qr',isStatic:false,width:0.55,height:0.55,errorCorrection:'Q'};
+ const elements=[{...qr,id:'a',fieldName:'Retail ID A'},{...qr,id:'b',fieldName:'Retail ID B',x:1.9,rotation:90}];
+ const row={left:'https://example.invalid/retail/0001',right:'https://example.invalid/retail/0002'};
+ const fieldMappings={'Retail ID A':{mode:'column',csvColumn:'left'},'Retail ID B':{mode:'column',csvColumn:'right'}};
+ const pair=await buildSheetPrintHtml({id:'pair',sourceData:[row],fieldMappings,totalLabels:1,printedCount:0},{elements},{...format,height:3,sheetWidth:2,sheetHeight:3},{autoPrint:false});
+ const paths=s=>Array.from(s.matchAll(/<path stroke="#000000" d="([^"]+)"/g),m=>m[1]);
+ const expected=await Promise.all([row.left,row.right].map(value=>require('qrcode').toString(value,{type:'svg',margin:0,errorCorrectionLevel:'Q'})));
+ assert.deepEqual(paths(pair),paths(expected.join('')),'the two QR codes encode the corresponding Retail ID URLs');
+ assert.notEqual(paths(pair)[0],paths(pair)[1]);
+ assert.doesNotMatch(pair,/<image|data:image\/png/);
+ assert.match(pair,/<svg x="1.9" y="0.1" width="0.55" height="0.55"[^>]*transform="rotate\(90 1.9 0.1\)"/);
+ assert.doesNotMatch(pair,/\.label-cell\s+svg\s*\{/,'nested codes must not stretch to the label size');
+
  // API validation: style values are escaped wherever they render, so unknown
  // list values are coerced (legacy rows still save) and only values that
  // would reach unescaped ZPL are refused.

@@ -218,7 +218,7 @@ export async function buildSheetPrintHtml(
       position: absolute;
       overflow: hidden;
     }
-    .label-cell svg {
+    .label-cell > svg {
       display: block;
       width: 100%;
       height: 100%;
@@ -538,13 +538,14 @@ function renderText(element: TextElement, values: Record<string, string>, rotati
 async function renderQr(element: QRElement, values: Record<string, string>, rotation: string): Promise<string> {
   const content = resolveContent(element, values);
   if (!content) return '';
-  const dataUrl = await QRCode.toDataURL(content, {
+  const svg = await QRCode.toString(content, {
+    type: 'svg',
     errorCorrectionLevel: ['L', 'M', 'Q', 'H'].includes(element.errorCorrection) ? element.errorCorrection : 'M',
-    width: 512,
     margin: 0,
     color: { dark: '#000000', light: '#ffffff' },
   });
-  return `<image href="${escapeAttr(dataUrl)}" x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" preserveAspectRatio="xMidYMid meet"${rotation} />`;
+  // The QR library emits paths only. Keep its module viewBox for vector PDF output.
+  return svg.replace('<svg ', `<svg x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" preserveAspectRatio="xMidYMid meet"${rotation} `);
 }
 
 function renderBarcode(element: BarcodeElement, values: Record<string, string>, rotation: string): string {

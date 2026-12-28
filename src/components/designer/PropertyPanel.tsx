@@ -7,6 +7,7 @@ import { SegmentedIndicator } from '@/components/ui/Segmented';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { MANIFEST_FIELD_OPTIONS } from '@/lib/manifestFields';
 import { prepareDesignerImage } from '@/lib/imageUpload';
+import { nySymbolMinimum } from '@/lib/nySymbol';
 import { BITMAP_FONTS } from '@/lib/thermal/import';
 import type { AlignAction } from '@/lib/thermal/editorGeometry';
 import { snapZplQrSize } from '@/lib/zplGenerator';
@@ -120,7 +121,9 @@ export function PropertyPanel({ element, selectedElements = [], format, onUpdate
   // Sizes that can be used: at least a dot, at most the label. A position may
   // put part of an item off the label, but not the whole item.
   const smallest = isThermal ? Math.ceil((1 / dpi) * 100) / 100 : 0.01;
-  const owner = !element.isStatic && element.fieldName ? friendlyFieldName(element.fieldName) : elementTypeName(element.type);
+  const symbol = nySymbolMinimum(element);
+  const maxScale = symbol ? Math.min(format.width / symbol.width, format.height / symbol.height) : 1;
+  const owner = symbol ? 'NY Universal Symbol' : !element.isStatic && element.fieldName ? friendlyFieldName(element.fieldName) : elementTypeName(element.type);
   const whose = (box: string) => `${owner}’s ${box}`;
 
   // The thermal printer's built-in font only has plain keyboard characters.
@@ -142,7 +145,7 @@ export function PropertyPanel({ element, selectedElements = [], format, onUpdate
         <span className="flex size-4 items-center justify-center text-zinc-400" aria-hidden="true">
           {typeIcons[element.type]}
         </span>
-        <h2 className="min-w-0 truncate text-sm font-semibold text-zinc-100">{elementTypeName(element.type)}{!element.isStatic && element.fieldName && !isMadeUpFieldName(element.fieldName) ? `: ${friendlyFieldName(element.fieldName)}` : ''}</h2>
+        <h2 className="min-w-0 truncate text-sm font-semibold text-zinc-100">{symbol ? owner : elementTypeName(element.type)}{!element.isStatic && element.fieldName && !isMadeUpFieldName(element.fieldName) ? `: ${friendlyFieldName(element.fieldName)}` : ''}</h2>
       </div>
       {problems.length > 0 && (
         <ul role="alert" className="mx-4 mt-2 space-y-1 text-sm text-zinc-100">
@@ -179,8 +182,8 @@ export function PropertyPanel({ element, selectedElements = [], format, onUpdate
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-1.5">
-            <CompactInput label="W" min={smallest} max={Math.max(format.width, format.height)} unit={'"'} what={whose('width')} value={toInches(element.width)} onChange={(v) => onUpdate({ width: fromInches(v) })} step={step} />
-            <CompactInput label="H" min={element.type === 'line' ? 0 : smallest} max={Math.max(format.width, format.height)} unit={'"'} what={whose('height')} value={toInches(element.height)} onChange={(v) => onUpdate({ height: fromInches(v) })} step={step} />
+            <CompactInput label="W" min={symbol?.width ?? smallest} max={symbol ? symbol.width * maxScale : Math.max(format.width, format.height)} unit={'"'} what={whose('width')} value={toInches(element.width)} onChange={(v) => onUpdate({ width: fromInches(v) })} step={step} />
+            <CompactInput label="H" min={symbol?.height ?? (element.type === 'line' ? 0 : smallest)} max={symbol ? symbol.height * maxScale : Math.max(format.width, format.height)} unit={'"'} what={whose('height')} value={toInches(element.height)} onChange={(v) => onUpdate({ height: fromInches(v) })} step={step} />
           </div>
         )}
 
@@ -192,7 +195,7 @@ export function PropertyPanel({ element, selectedElements = [], format, onUpdate
 
         {/* ── Rotation and alignment ── */}
         <div className="flex items-end gap-2 pt-1">
-          <div className="min-w-0 flex-1">
+          {!symbol && <div className="min-w-0 flex-1">
             <span id="rotate-label" className="block pb-1 text-sm text-zinc-400">Turn</span>
             <div className="segmented segmented-xs" role="group" aria-labelledby="rotate-label">
               <SegmentedIndicator index={[0, 90, 180, 270].indexOf(element.rotation)} count={4} />
@@ -207,7 +210,7 @@ export function PropertyPanel({ element, selectedElements = [], format, onUpdate
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
           <Menu
             label="Align"
             className="shrink-0"
@@ -289,7 +292,8 @@ export function PropertyPanel({ element, selectedElements = [], format, onUpdate
         {element.type === 'barcode' && <BarcodeProps element={element as BarcodeElement} onUpdate={onUpdate} />}
         {element.type === 'line' && <LineProps element={element as LineElement} onUpdate={onUpdate} />}
         {element.type === 'rectangle' && <RectProps element={element as RectangleElement} onUpdate={onUpdate} />}
-        {element.type === 'image' && <ImageProps element={element as ImageElement} onUpdate={onUpdate} />}
+        {symbol && <p className="text-sm text-zinc-400">Print in color at actual size. Width and height scale together.</p>}
+        {element.type === 'image' && !symbol && <ImageProps element={element as ImageElement} onUpdate={onUpdate} />}
       </div>
     </div>
   );

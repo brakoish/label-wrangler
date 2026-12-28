@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { Plus, Archive, RotateCcw, Copy, Pencil, Star } from 'lucide-react';
 import { FavoritesDialog } from '@/components/DesignFavorites';
 import type { LabelFormat, LabelTemplate } from '@/lib/types';
+import { canUseNySymbols } from '@/lib/nySymbol';
 import { useFormatStore } from '@/lib/store';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { generateZPLWithImages } from '@/lib/zplGenerator';
@@ -625,7 +626,7 @@ export function DuplicateTemplateDialog({ isOpen, source, onClose, onCreate }: D
                 onChange={setFormatId}
                 aria-labelledby={`${fieldId}-size`}
                 placeholder="Choose a label size…"
-                options={formats.map((format) => ({
+                options={formats.filter(format => canUseNySymbols(source.elements, format)).map((format) => ({
                   value: format.id,
                   label: format.name,
                   sublabel: `${format.width}" × ${format.height}" — ${format.type}`,

@@ -212,6 +212,7 @@ export interface ImageElement extends TemplateElementBase {
   type: "image";
   src: string;           // data URL of uploaded image
   objectFit: "contain" | "cover" | "fill";
+  nySymbol?: 'horizontal' | 'vertical' | 'square';
   runSelectable?: boolean; // choose once during run setup; src is the default
 }
 

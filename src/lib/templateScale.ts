@@ -1,4 +1,5 @@
 import type { LabelFormat, LabelTemplate, TemplateElement, TextElement } from './types';
+import { fitNySymbol } from './nySymbol';
 
 type ElementWithoutIdentity = TemplateElement extends infer T
   ? T extends TemplateElement
@@ -45,7 +46,7 @@ export function duplicateElementsForFormat(
     // Literal deep copy; fresh id + zIndex per element.
     return source.elements.map((el, i) => {
       const { id: _id, zIndex: _z, ...rest } = el;
-      return { ...rest, id: freshId(i), zIndex: i } as TemplateElement;
+      return fitNySymbol({ ...rest, id: freshId(i), zIndex: i } as TemplateElement, targetFormat);
     });
   }
 
@@ -75,6 +76,6 @@ export function duplicateElementsForFormat(
       if (source.thermalRenderMode === 'bitmap-v1' && targetFormat.type === 'thermal' && t.letterSpacing !== undefined) t.letterSpacing *= ratio;
     }
 
-    return base;
+    return fitNySymbol(base, targetFormat);
   });
 }

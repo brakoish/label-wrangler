@@ -7,6 +7,7 @@ import { nearestSnap, resizeArtwork, artworkBounds } from '@/lib/thermal/editorG
 import { generateZPL, snapZplQrSize } from '@/lib/zplGenerator';
 import { renderZplToDataUrl, thermalRenderGeometry } from '@/lib/zplRenderClient';
 import { renderSheetLabelSvg } from '@/lib/sheetPrint';
+import { fitNySymbol } from '@/lib/nySymbol';
 import { friendlyRenderError, friendlyRenderFailure } from '@/lib/userMessages';
 import { friendlyFieldName } from '@/lib/fieldLabels';
 import { plainRenderWarning, type Box, type LayoutProblem } from '@/lib/designerLayout';
@@ -366,6 +367,11 @@ export function LabelPreview({ format, elements, selectedElementIds, editorOrien
       if (handle.includes('w')) { nW = Math.max(0.01, origW - svgDx); nX = origX + (origW - nW); }
       if (handle.includes('s')) nH = Math.max(0.01, origH + svgDy);
       if (handle.includes('n')) { nH = Math.max(0.01, origH - svgDy); nY = origY + (origH - nH); }
+
+      if (!isMultiResize && element.type === 'image' && element.nySymbol) {
+        onUpdateElement(elementId, fitNySymbol({ ...element, x: nX, y: nY, width: nW, height: nH }, format, handle));
+        return;
+      }
 
       // QR: keep square on corner handles
       if (isQR && handle.length === 2) {

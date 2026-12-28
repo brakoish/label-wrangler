@@ -8,6 +8,33 @@ const { textAutoFix } = require('../../src/lib/barcodeAutoFix.ts');
 const { designSaveProblem } = require('../../src/lib/userMessages.ts');
 const { plainPrinterText, plainReplacement } = require('../../src/lib/printerCharacters.ts');
 
+{
+  const { canUseNySymbols, fitNySymbol } = require('../../src/lib/nySymbol.ts');
+  const { duplicateElementsForFormat } = require('../../src/lib/templateScale.ts');
+  const sheet = { type: 'sheet', width: 2, height: 3 };
+  const ordinary = { type: 'image', width: .1, height: .3 };
+  const thermal = { ...sheet, type: 'thermal' };
+  assert.ok(canUseNySymbols([ordinary], thermal));
+  assert.equal(fitNySymbol(ordinary, sheet), ordinary);
+  const long = .5 * 242.3 / 82.7;
+  for (const [nySymbol, width, height] of [['horizontal', long, .5], ['vertical', .5, long], ['square', 1.25, 1.25]]) {
+    const el = { type: 'image', nySymbol, x: .05, y: .05, width, height };
+    assert.ok(canUseNySymbols([el], sheet));
+    assert.ok(!canUseNySymbols([el, ordinary], thermal));
+    assert.ok(!canUseNySymbols([el], { ...sheet, height: height - .01 }));
+    assert.ok(!canUseNySymbols([el], { ...sheet, width: width - .01 }));
+    assert.deepEqual(fitNySymbol(el, { ...sheet, width, height }), { ...el, x: 0, y: 0 });
+    const enlarged = fitNySymbol({ ...el, width: width * 1.2 }, sheet);
+    assert.ok(Math.abs(enlarged.height - height * 1.2) < 1e-9);
+    const tiny = fitNySymbol({ ...el, width: .1, height: .1, x: 1, y: 2 }, sheet, 'nw');
+    assert.deepEqual([tiny.width, tiny.height], [width, height]);
+    assert.ok(Math.abs(tiny.x + width - Math.max(width, 1.1)) < 1e-9);
+    const [copy] = duplicateElementsForFormat({ elements: [el] }, { ...sheet, width: 4, height: 6 }, sheet, { scale: true });
+    assert.deepEqual([copy.width, copy.height], [width, height]);
+  }
+  console.log('PASS NY symbols fit color sheets, stay proportional and retain minimum size on resize and copy');
+}
+
 const format = { id: 'f', type: 'thermal', width: 2, height: 1, dpi: 203 };
 const text = (id, fieldName, x, y, extra = {}) => ({ id, type: 'text', isStatic: false, fieldName, defaultValue: 'Sample', x, y, width: 120, height: 30, rotation: 0, zIndex: 1, fontSize: 20, fontFamily: 'Inter', fontWeight: 'normal', textAlign: 'left', ...extra });
 const price = text('price', 'Price', 40, 40, { zIndex: 2, defaultValue: '$20.00' });
