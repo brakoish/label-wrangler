@@ -46,6 +46,9 @@ const {renderSheetLabelSvg}=require('../../src/lib/sheetPrint.ts');
  assert.doesNotMatch(pair,/<image|data:image\/png/);
  assert.match(pair,/<svg x="1.9" y="0.1" width="0.55" height="0.55"[^>]*transform="rotate\(90 1.9 0.1\)"/);
  assert.doesNotMatch(pair,/\.label-cell\s+svg\s*\{/,'nested codes must not stretch to the label size');
+ const reversed=await renderSheetLabelSvg([{...elements[0],inverted:true}],format,{'Retail ID A':row.left});
+ assert.match(reversed,/<path fill="#000000"/);
+ assert.equal(reversed.match(/<path stroke="#ffffff" d="([^"]+)"/i)?.[1],paths(pair)[0],'white QR must keep the same Retail ID and module positions');
 
  // API validation: style values are escaped wherever they render, so unknown
  // list values are coerced (legacy rows still save) and only values that

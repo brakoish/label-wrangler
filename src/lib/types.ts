@@ -180,6 +180,7 @@ export interface QRElement extends TemplateElementBase {
   type: "qr";
   content: string;       // data to encode
   errorCorrection: "L" | "M" | "Q" | "H";
+  inverted?: boolean;    // White on black for sheet labels
 }
 
 // Barcode element

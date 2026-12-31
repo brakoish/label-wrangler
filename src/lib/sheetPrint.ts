@@ -542,7 +542,9 @@ async function renderQr(element: QRElement, values: Record<string, string>, rota
     type: 'svg',
     errorCorrectionLevel: ['L', 'M', 'Q', 'H'].includes(element.errorCorrection) ? element.errorCorrection : 'M',
     margin: 0,
-    color: { dark: '#000000', light: '#ffffff' },
+    color: element.inverted === true
+      ? { dark: '#ffffff', light: '#000000' }
+      : { dark: '#000000', light: '#ffffff' },
   });
   // The QR library emits paths only. Keep its module viewBox for vector PDF output.
   return svg.replace('<svg ', `<svg x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" preserveAspectRatio="xMidYMid meet"${rotation} `);
